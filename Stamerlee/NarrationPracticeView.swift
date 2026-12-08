@@ -144,29 +144,6 @@ public struct NarrationPracticeView: View {
         isGeneratingQuestion = false
     }
 
-    private var wordsList: [String] {
-        switch difficulty {
-        case "Medium":
-            return [
-                "Sequence", "Detail", "Beginning", "Next", "Transition", "Flow",
-                "Explanation", "Storyline", "Moment", "Remember", "Action", "Context",
-                "Pacing", "Natural", "Breathe", "Voice", "Clarity", "Presence"
-            ]
-        case "Hard":
-            return [
-                "Narrative", "Character", "Conflict", "Resolution", "Journey", "Perspective",
-                "Expression", "Meaning", "Imagination", "Experience", "Articulate", "Emotion",
-                "Reflection", "Confidence", "Delivery", "Speaking", "Insight", "Connection"
-            ]
-        default:
-            return [
-                "Dance", "University", "Breaking", "Computer", "Arts", "Laptop",
-                "Water", "Plants", "Teacher", "Science", "Communication", "Interaction",
-                "Story", "People", "Picture", "Sentence", "Practice", "Together"
-            ]
-        }
-    }
-
     private var scoreText: String {
         switch difficulty {
         case "Hard":

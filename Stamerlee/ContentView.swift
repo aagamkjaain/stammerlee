@@ -30,7 +30,6 @@ extension EnvironmentValues {
 public struct ContentView: View {
     @Namespace private var headerNamespace
     @State private var appState = AppState()
-    @State private var showScreenPicker: Bool = false
     @State private var homeAvatarFrame: CGRect = .zero
     @State private var profileAvatarFrame: CGRect = .zero
     @State private var avatarHeroFrame: CGRect = .zero
@@ -150,11 +149,6 @@ public struct ContentView: View {
                     : .spring(response: 0.45, dampingFraction: 0.88),
                 value: appState.currentScreen
             )
-            
-            // Quick Screen Navigation Pill (for easy previewing & testing)
-            if showScreenPicker {
-                screenPickerOverlay
-            }
 
             if appState.currentScreen == .profile {
                 ProfileView(state: appState)
@@ -249,70 +243,6 @@ public struct ContentView: View {
             removal: .move(edge: oppositeEdge)
                 .combined(with: .opacity)
         )
-    }
-    
-    // MARK: - Quick Screen Jump Bar
-    private var screenPickerOverlay: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("Screen Jump (Tap to test):")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.8))
-                
-                Spacer()
-                
-                Button(action: {
-                    withAnimation { showScreenPicker = false }
-                }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-            }
-            
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    jumpButton(title: "Launch", screen: .launch)
-                    jumpButton(title: "Login", screen: .login)
-                    jumpButton(title: "Info 1", screen: .onboarding1)
-                    jumpButton(title: "Info 2", screen: .onboarding2)
-                    jumpButton(title: "Daily Goal", screen: .dailyGoal)
-                    jumpButton(title: "Explore", screen: .exploreActivities)
-                    jumpButton(title: "Home", screen: .homeDashboard)
-                    jumpButton(title: "Lap Intro", screen: .fluencyLapIntro)
-                    jumpButton(title: "Pro Speech", screen: .prolongedSpeechIntro)
-                    jumpButton(title: "Pic Intro", screen: .pictureDescriptionIntro)
-                    jumpButton(title: "Dial Intro", screen: .dialSceneIntro)
-                    jumpButton(title: "Narr Intro", screen: .narrationIntro)
-                    jumpButton(title: "Beat Intro", screen: .beatBuddyIntro)
-                    jumpButton(title: "Beat BPM", screen: .beatBuddyBPM)
-                    jumpButton(title: "Dial Scene", screen: .dialScene)
-                    jumpButton(title: "Difficulty", screen: .prolongedSpeechDifficulty)
-                    jumpButton(title: "Practice", screen: .prolongedPractice)
-                    jumpButton(title: "Analysis", screen: .prolongedAnalysis)
-                }
-            }
-            .scrollIndicators(.hidden)
-        }
-        .padding(12)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal, 16)
-        .padding(.top, 48)
-        .transition(.move(edge: .top).combined(with: .opacity))
-    }
-    
-    private func jumpButton(title: String, screen: AppScreen) -> some View {
-        Button(action: {
-            appState.navigate(to: screen)
-        }) {
-            Text(title)
-                .font(.system(size: 12, weight: appState.currentScreen == screen ? .bold : .medium))
-                .foregroundStyle(appState.currentScreen == screen ? .white : .white.opacity(0.7))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(appState.currentScreen == screen ? StamerleeTheme.primaryBlue : Color.white.opacity(0.12))
-                .clipShape(Capsule())
-        }
     }
 }
 
