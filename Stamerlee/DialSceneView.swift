@@ -2,6 +2,653 @@
 
 
 import SwiftUI
+import Speech
+import AVFoundation
+import Observation
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
+
+// MARK: - Dial Chat Message
+public struct DialChatMessage: Identifiable, Equatable {
+    public let id: UUID
+    public let speaker: String
+    public let text: String
+    public let isUser: Bool
+
+    public init(id: UUID = UUID(), speaker: String, text: String, isUser: Bool) {
+        self.id = id
+        self.speaker = speaker
+        self.text = text
+        self.isUser = isUser
+    }
+}
+
+// MARK: - Dial Scene Conversation Engine (Apple FoundationModels + Speech + TTS)
+@MainActor
+@Observable
+public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDelegate {
+    public var messages: [DialChatMessage] = []
+    public var liveTranscript: String = ""
+    public var isListening: Bool = false
+    public var isBotThinking: Bool = false
+    public var isBotSpeaking: Bool = false
+    public var isVoiceOutputEnabled: Bool = true
+    public var userTurnCount: Int = 0
+    public var practicedWords: [String] = []
+    public var statusHint: String = "Tap the mic and speak naturally"
+
+    public private(set) var currentScenario: String = "Ordering at a Café"
+    public private(set) var isIntroMode: Bool = false
+
+    private var _languageModelSession: AnyObject?
+    #if canImport(FoundationModels)
+    @available(iOS 26.0, *)
+    private var languageModelSession: LanguageModelSession? {
+        get { _languageModelSession as? LanguageModelSession }
+        set { _languageModelSession = newValue }
+    }
+    #endif
+
+    private let speechSynthesizer = AVSpeechSynthesizer()
+    private var audioEngine: AVAudioEngine?
+    private var hasInstalledTap: Bool = false
+    private var speechRecognizer: SFSpeechRecognizer? = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var listeningSetupTask: Task<Void, Never>?
+    private var replyTask: Task<Void, Never>?
+
+    public override init() {
+        super.init()
+        speechSynthesizer.delegate = self
+    }
+
+    public var botSpeakerName: String {
+        if isIntroMode { return "Caller" }
+        switch currentScenario {
+        case "Ordering at a Restaurant": return "Waiter"
+        case "Checking into a Hotel": return "Receptionist"
+        case "At a Hair Salon": return "Stylist"
+        case "At a Grocery Store": return "Staff"
+        default: return "Barista"
+        }
+    }
+
+    // MARK: - Start / Reset Scenario
+    public func startScenario(_ scenario: String, isIntroDemo: Bool = false) {
+        stopAllAudio()
+        currentScenario = scenario
+        isIntroMode = isIntroDemo
+        messages.removeAll()
+        liveTranscript = ""
+        userTurnCount = 0
+        practicedWords.removeAll()
+        isBotThinking = false
+        statusHint = "Tap the mic and speak naturally"
+
+        let greeting = Self.initialGreeting(for: scenario, isIntroDemo: isIntroDemo)
+
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            let baseInstructions = Self.systemInstructions(for: scenario, isIntroDemo: isIntroDemo)
+            let fullInstructions = """
+            \(baseInstructions)
+            You already started the call by greeting the user with: "\(greeting)"
+            Now respond directly and concisely to whatever the user says next.
+            """
+            let session = LanguageModelSession(instructions: fullInstructions)
+            session.prewarm()
+            self.languageModelSession = session
+        }
+        #endif
+
+        messages.append(DialChatMessage(speaker: botSpeakerName, text: greeting, isUser: false))
+        speakBotText(greeting)
+    }
+
+    public func stopAllAudio() {
+        listeningSetupTask?.cancel()
+        listeningSetupTask = nil
+        replyTask?.cancel()
+        replyTask = nil
+        isListening = false
+        stopRecordingCleanup()
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+        isBotSpeaking = false
+        isBotThinking = false
+        deactivateAudioSession()
+    }
+
+    /// Releases the record-capable session so other screens (metronome, video) get normal playback routing.
+    private func deactivateAudioSession() {
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        } catch {
+            // Nothing to recover from: the session is already inactive.
+        }
+    }
+
+    // MARK: - Microphone Toggle
+    public func toggleMicrophone() {
+        if isListening {
+            stopListeningAndSend()
+        } else {
+            guard !isBotThinking else { return }
+            startListening()
+        }
+    }
+
+    public func startListening() {
+        guard !isListening else { return }
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            isBotSpeaking = false
+        }
+
+        liveTranscript = ""
+        isListening = true
+        statusHint = "Listening... Speak now, then tap mic to send"
+
+        listeningSetupTask?.cancel()
+        listeningSetupTask = Task { @MainActor in
+            let authorized = await requestSpeechAndMicPermissions()
+            guard !Task.isCancelled, isListening else { return }
+            if authorized {
+                do {
+                    try beginAudioEngineRecording()
+                } catch {
+                    isListening = false
+                    statusHint = "Microphone unavailable—check audio input settings"
+                }
+            } else {
+                isListening = false
+                statusHint = "Please enable Microphone & Speech Recognition in Settings"
+            }
+        }
+    }
+
+    public func stopListeningAndSend() {
+        guard isListening else { return }
+        isListening = false
+        listeningSetupTask?.cancel()
+        listeningSetupTask = nil
+
+        // Stop audio engine input and signal endAudio so SFSpeechRecognizer flushes final words
+        stopAudioInputOnly()
+        statusHint = "Processing your speech..."
+
+        replyTask?.cancel()
+        replyTask = Task { @MainActor in
+            // Wait up to 450ms for SFSpeechRecognizer to deliver final words after endAudio()
+            for _ in 0..<9 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if Task.isCancelled { return }
+            }
+
+            let userText = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            stopRecordingCleanup()
+            liveTranscript = ""
+
+            guard !userText.isEmpty else {
+                statusHint = "Didn't catch any speech—tap the mic and speak aloud"
+                return
+            }
+
+            await processUserTurn(userText)
+        }
+    }
+
+    // MARK: - Process Turn with Apple LanguageModelSession
+    private func processUserTurn(_ userText: String) async {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.78)) {
+            messages.append(DialChatMessage(speaker: "You", text: userText, isUser: true))
+            userTurnCount += 1
+        }
+        recordPracticedWords(from: userText)
+
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isBotThinking = true
+            statusHint = "\(botSpeakerName) is replying..."
+        }
+
+        var generatedReply: String?
+
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            if languageModelSession == nil {
+                let baseInstructions = Self.systemInstructions(for: currentScenario, isIntroDemo: isIntroMode)
+                languageModelSession = LanguageModelSession(instructions: baseInstructions)
+            }
+            if let session = languageModelSession {
+                do {
+                    let prompt: String
+                    if isIntroMode && userTurnCount >= 2 {
+                        prompt = "\(userText)\n(Wrap up this brief intro demo call warmly in one short sentence and say goodbye.)"
+                    } else {
+                        prompt = userText
+                    }
+                    let options = GenerationOptions(
+                        temperature: 0.7,
+                        maximumResponseTokens: 60
+                    )
+                    let response = try await session.respond(to: prompt, options: options)
+                    let cleaned = Self.cleanModelOutput(response.content, speaker: botSpeakerName)
+                    if !cleaned.isEmpty {
+                        generatedReply = cleaned
+                    }
+                } catch {
+                    generatedReply = nil
+                }
+            }
+        }
+        #endif
+
+        if generatedReply == nil {
+            try? await Task.sleep(for: .milliseconds(350))
+        }
+
+        guard !Task.isCancelled else { return }
+
+        let finalReply = generatedReply ?? Self.dynamicConversationalReply(
+            for: currentScenario,
+            userText: userText,
+            turnIndex: userTurnCount,
+            isIntroDemo: isIntroMode
+        )
+
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+            isBotThinking = false
+            messages.append(DialChatMessage(speaker: botSpeakerName, text: finalReply, isUser: false))
+            statusHint = "Tap the mic to reply"
+        }
+
+        speakBotText(finalReply)
+    }
+
+    // MARK: - Speech Recognition & Audio Engine Helpers
+    private func requestSpeechAndMicPermissions() async -> Bool {
+        let speechStatus = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status)
+            }
+        }
+        guard speechStatus == .authorized else { return false }
+
+        let micGranted = await AVAudioApplication.requestRecordPermission()
+        return micGranted
+    }
+
+    private func beginAudioEngineRecording() throws {
+        stopRecordingCleanup()
+
+        if speechRecognizer == nil || !(speechRecognizer?.isAvailable ?? false) {
+            speechRecognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        }
+
+        let audioSession = AVAudioSession.sharedInstance()
+        try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP, .allowAirPlay])
+        try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+
+        guard audioSession.isInputAvailable, audioSession.sampleRate > 0 else {
+            throw NSError(domain: "DialSceneAudio", code: -2)
+        }
+
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let hwFormat = inputNode.inputFormat(forBus: 0)
+        let recordingFormat = inputNode.outputFormat(forBus: 0)
+
+        guard hwFormat.sampleRate > 0,
+              hwFormat.channelCount > 0,
+              recordingFormat.sampleRate > 0,
+              recordingFormat.channelCount > 0 else {
+            throw NSError(domain: "DialSceneAudio", code: -1)
+        }
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if #available(iOS 16.0, *) {
+            request.addsPunctuation = true
+        }
+        self.recognitionRequest = request
+        self.audioEngine = engine
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak request] buffer, _ in
+            request?.append(buffer)
+        }
+        self.hasInstalledTap = true
+
+        engine.prepare()
+        try engine.start()
+
+        recognitionTask = speechRecognizer?.recognitionTask(with: request) { [weak self] result, _ in
+            guard let self else { return }
+            if let result {
+                let transcript = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !transcript.isEmpty {
+                    Task { @MainActor in
+                        self.liveTranscript = transcript
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopAudioInputOnly() {
+        if let engine = audioEngine {
+            if engine.isRunning {
+                engine.stop()
+            }
+            if hasInstalledTap {
+                engine.inputNode.removeTap(onBus: 0)
+                hasInstalledTap = false
+            }
+        }
+        audioEngine = nil
+        hasInstalledTap = false
+        recognitionRequest?.endAudio()
+    }
+
+    private func stopRecordingCleanup() {
+        stopAudioInputOnly()
+        recognitionRequest = nil
+        recognitionTask?.cancel()
+        recognitionTask = nil
+    }
+
+    // MARK: - Bot Text-to-Speech (AVSpeechSynthesizer)
+    private func speakBotText(_ text: String) {
+        guard isVoiceOutputEnabled else { return }
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+
+        do {
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            // Continue silently if audio session fails
+        }
+
+        // Strip emojis so TTS doesn't read emoji names out loud
+        let spokenString = text.unicodeScalars
+            .filter { !$0.properties.isEmojiPresentation }
+            .map(String.init)
+            .joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !spokenString.isEmpty else { return }
+
+        let utterance = AVSpeechUtterance(string: spokenString)
+        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        utterance.rate = 0.50
+        utterance.pitchMultiplier = 1.02
+        utterance.postUtteranceDelay = 0.05
+
+        isBotSpeaking = true
+        speechSynthesizer.speak(utterance)
+    }
+
+    nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            self.isBotSpeaking = false
+        }
+    }
+
+    nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            self.isBotSpeaking = false
+        }
+    }
+
+    private func recordPracticedWords(from text: String) {
+        let words = text
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 3 }
+            .map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }
+
+        for word in words where !practicedWords.contains(word) {
+            practicedWords.append(word)
+        }
+    }
+
+    // MARK: - Prompt & Persona Instructions for Apple LanguageModelSession
+    private static func systemInstructions(for scenario: String, isIntroDemo: Bool) -> String {
+        if isIntroDemo {
+            return """
+            You are a warm, friendly practice partner on a brief introductory phone call inside a speech fluency app.
+            Rules:
+            - Keep your reply VERY concise, natural, and spoken: 1 short sentence (maximum 16 words).
+            - Sound encouraging, casual, and human, like a real phone call.
+            - Never use markdown, bullet points, asterisks, stage directions, or quotation marks.
+            - Never mention stuttering or critique the user's speech.
+            """
+        }
+
+        switch scenario {
+        case "Ordering at a Restaurant":
+            return """
+            You are a warm, polite waiter taking a customer's order at a casual restaurant.
+            Rules:
+            - Keep every reply VERY concise and realistic: 1 to 2 short spoken sentences (maximum 20 words).
+            - Respond directly to what the customer says or orders, and ask one natural follow-up question (like drink preference, side dish, or if they want anything else).
+            - If the customer says that's all, thank you, or goodbye, confirm their order warmly and wrap up.
+            - Never use bullet points, markdown, emojis, stage directions, or quotation marks.
+            - Never comment on speech fluency or repetitions.
+            """
+        case "Checking into a Hotel":
+            return """
+            You are a friendly, efficient front-desk receptionist checking a guest into a hotel.
+            Rules:
+            - Keep every reply VERY concise and realistic: 1 to 2 short spoken sentences (maximum 20 words).
+            - Guide the check-in naturally one step at a time (reservation name, number of nights, bed/floor preference, breakfast hours).
+            - If the guest says thank you or finishes, wish them a wonderful stay.
+            - Never use bullet points, markdown, emojis, stage directions, or quotation marks.
+            - Never comment on speech fluency or repetitions.
+            """
+        case "At a Hair Salon":
+            return """
+            You are a friendly hair stylist consulting with a client at the salon chair.
+            Rules:
+            - Keep every reply VERY concise and realistic: 1 to 2 short spoken sentences (maximum 20 words).
+            - Ask one simple question at a time (what style or trim they'd like, how much length to take off, wash or styling preference).
+            - When the client confirms everything or says thank you, respond warmly that you'll get started right away.
+            - Never use bullet points, markdown, emojis, stage directions, or quotation marks.
+            - Never comment on speech fluency or repetitions.
+            """
+        case "At a Grocery Store":
+            return """
+            You are a helpful grocery store staff member assisting a customer looking for items.
+            Rules:
+            - Keep every reply VERY concise and realistic: 1 to 2 short spoken sentences (maximum 20 words).
+            - Give a natural aisle number or section location for whatever item the customer asks for, then ask if they need help finding anything else.
+            - If the customer says that's all or thank you, wish them a great day.
+            - Never use bullet points, markdown, emojis, stage directions, or quotation marks.
+            - Never comment on speech fluency or repetitions.
+            """
+        default: // Ordering at a Café
+            return """
+            You are a friendly, natural barista taking a customer's order at a neighborhood café.
+            Rules:
+            - Keep every reply VERY concise and realistic: 1 to 2 short spoken sentences (maximum 20 words).
+            - Respond directly to the customer's drink or food order and ask one simple follow-up question (size, hot or iced, milk choice, or if they'd like anything else).
+            - If the customer says that's all, no thanks, or thank you, confirm the order warmly and wrap up.
+            - Never use bullet points, markdown, emojis, stage directions, or quotation marks.
+            - Never comment on speech fluency or repetitions.
+            """
+        }
+    }
+
+    private static func cleanModelOutput(_ raw: String, speaker: String) -> String {
+        var text = raw
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let prefixes = ["\(speaker):", "Assistant:", "Bot:", "Caller:", "Barista:", "Waiter:", "Receptionist:", "Stylist:", "Staff:"]
+        for prefix in prefixes {
+            if text.lowercased().hasPrefix(prefix.lowercased()) {
+                text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        if text.hasPrefix("\"") && text.hasSuffix("\"") && text.count >= 2 {
+            text = String(text.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return text
+    }
+
+    private static func initialGreeting(for scenario: String, isIntroDemo: Bool) -> String {
+        if isIntroDemo {
+            return "Hi! How are you doing today?"
+        }
+        switch scenario {
+        case "Ordering at a Restaurant":
+            return "Welcome in! Are you ready to order, or can I start you off with a drink?"
+        case "Checking into a Hotel":
+            return "Good evening! Welcome to the hotel—do you have a reservation with us?"
+        case "At a Hair Salon":
+            return "Hi there! Good to see you—what are we doing with your hair today?"
+        case "At a Grocery Store":
+            return "Hello! Can I help you find something in the store today?"
+        default: // Ordering at a Café
+            return "Hi there! Welcome in—what can I get started for you today?"
+        }
+    }
+
+    /// Extracts key spoken subject from the user's actual utterance so replies directly reflect what they said.
+    private static func extractKeyPhrase(from userText: String, stopWords: Set<String>) -> String? {
+        let tokens = userText
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 3 && !stopWords.contains($0) }
+        guard !tokens.isEmpty else { return nil }
+        return tokens.suffix(2).joined(separator: " ")
+    }
+
+    /// Dynamic, context-aware reply used only if Apple FoundationModels assets are unavailable on Simulator.
+    private static func dynamicConversationalReply(
+        for scenario: String,
+        userText: String,
+        turnIndex: Int,
+        isIntroDemo: Bool
+    ) -> String {
+        let lower = userText.lowercased()
+        let commonStopWords: Set<String> = [
+            "the", "and", "for", "with", "can", "could", "would", "like", "have", "get",
+            "please", "yes", "yeah", "sure", "hey", "hello", "want", "need", "some",
+            "just", "thank", "thanks", "you", "are", "how", "doing", "good", "great",
+            "well", "fine", "today", "there", "where", "find", "looking", "about", "that"
+        ]
+        let keyItem = extractKeyPhrase(from: userText, stopWords: commonStopWords)
+
+        if isIntroDemo {
+            if turnIndex >= 2 {
+                return "Awesome! Let's jump right into your real calls—talk soon, bye! 👋"
+            }
+            if lower.contains("how are you") || lower.contains("and you") {
+                return "I'm doing great, thanks for asking! Ready to try a quick practice call?"
+            }
+            return "Glad to hear that! Are you ready to try a quick practice call together?"
+        }
+
+        let isClosing = lower.contains("that's all") || lower.contains("thats all") ||
+            lower.contains("nothing else") || lower.contains("no thanks") ||
+            lower.contains("no, thank") || lower.contains("all set") ||
+            lower.contains("bye") || lower.contains("check please") ||
+            (turnIndex >= 3 && (lower.contains("thank") || lower.contains("no")))
+
+        switch scenario {
+        case "Ordering at a Restaurant":
+            if isClosing {
+                return "Perfect, I'll put your order right in with the kitchen. Enjoy your meal!"
+            }
+            if lower.contains("recommend") || lower.contains("special") || lower.contains("menu") {
+                return "Our grilled salmon and truffle pasta are both wonderful tonight. Which one sounds better to you?"
+            }
+            if lower.contains("water") || lower.contains("tea") || lower.contains("soda") || lower.contains("juice") || lower.contains("coke") || lower.contains("lemonade") || lower.contains("coffee") {
+                if let item = keyItem {
+                    return "I'll bring your \(item) right out. Are you ready to order your main course, or would you like an appetizer?"
+                }
+                return "I'll bring that drink right out! What can I get started for your meal?"
+            }
+            if let item = keyItem {
+                if turnIndex == 1 {
+                    return "One \(item), great choice! What would you like to drink with that?"
+                }
+                return "Got it, I've added \(item) to your order. Would you like anything else today?"
+            }
+            return "Sounds delicious! Can I get you a drink or a side dish to go with that?"
+
+        case "Checking into a Hotel":
+            if isClosing {
+                return "You're all checked in! Here is your room key—have a wonderful stay with us."
+            }
+            if lower.contains("breakfast") || lower.contains("wifi") || lower.contains("pool") || lower.contains("checkout") {
+                return "Breakfast is served from 7 to 10 AM in the lobby, and Wi-Fi is complimentary. Anything else I can help with?"
+            }
+            if lower.contains("night") || lower.contains("two") || lower.contains("three") || lower.contains("one") {
+                return "Perfect, I have your stay confirmed. Would you prefer a room on a higher floor or closer to the elevator?"
+            }
+            if let item = keyItem {
+                return "Thanks! I found the reservation under \(item.capitalized). How many nights are you staying with us?"
+            }
+            return "I have your reservation pulled up right here. Would you prefer a king bed or two queen beds?"
+
+        case "At a Hair Salon":
+            if isClosing {
+                return "Awesome, let's head right over to the chair and get started!"
+            }
+            if lower.contains("inch") || lower.contains("short") || lower.contains("fade") || lower.contains("layer") {
+                return "Got it, that length will look really sharp. Would you like a quick shampoo and wash first?"
+            }
+            if let item = keyItem {
+                return "We can definitely do a \(item) for you today! How much length would you like me to take off?"
+            }
+            return "Sure thing! How much length would you like taken off today?"
+
+        case "At a Grocery Store":
+            if isClosing {
+                return "Happy to help! Let me know if you need anything else—have a great day!"
+            }
+            if let item = keyItem {
+                if lower.contains("fresh") || lower.contains("bread") || lower.contains("cake") {
+                    return "Our \(item) is fresh in the bakery section at the back right. Anything else on your list?"
+                }
+                return "You'll find the \(item) over in aisle three on the left side. Can I help you find anything else?"
+            }
+            return "That's right over in aisle four halfway down. Is there anything else you're looking for today?"
+
+        default: // Ordering at a Café
+            if isClosing {
+                return "Awesome, I'll have your order right out at the counter. Have a great day!"
+            }
+            if lower.contains("recommend") || lower.contains("popular") || lower.contains("favorite") {
+                return "Our iced vanilla oat latte and warm almond croissant are super popular! Would you like to try one?"
+            }
+            if lower.contains("oat") || lower.contains("almond") || lower.contains("whole") || lower.contains("soy") || lower.contains("skim") {
+                if let item = keyItem {
+                    return "Got it, \(item) it is! Would you like any pastry or snack with your drink today?"
+                }
+                return "Got that milk preference noted! Would you like anything to eat with your drink?"
+            }
+            if lower.contains("small") || lower.contains("medium") || lower.contains("large") || lower.contains("hot") || lower.contains("iced") {
+                if let item = keyItem {
+                    return "Sure thing, one \(item)! Do you have a milk preference—whole, oat, or almond?"
+                }
+                return "You got it! Any milk preference or flavor shot in that?"
+            }
+            if let item = keyItem {
+                return "One \(item) coming up! Would you like that hot or iced, and what size?"
+            }
+            return "Sure thing! What size would you like, and would you prefer it hot or iced?"
+        }
+    }
+}
 
 // MARK: - Dial Scene Interactive Cloud Experience
 // 4-Step Animated Flow with Cloud Transitions, Interactive Conversation & Confetti:
@@ -23,8 +670,7 @@ public struct DialSceneIntroView: View {
     public var onContinue: (() -> Void)? = nil
 
     @State private var step: DialSceneFlowStep = .intro
-    @State private var isListening: Bool = false
-    @State private var pulseMic: Bool = false
+    @State private var introEngine = DialSceneConversationEngine()
     @State private var floatAnim: Bool = false
     @State private var confettiCounter: Int = 0
     @State private var wellDoneBurst: Bool = false
@@ -38,14 +684,6 @@ public struct DialSceneIntroView: View {
         Color(red: 255 / 255, green: 249 / 255, blue: 196 / 255),  // Soft Pastel Yellow
         Color(red: 255 / 255, green: 179 / 255, blue: 0 / 255)     // Warm Amber Gold
     ]
-
-    // Conversation turns:
-    // 0: Bot greeted ("Hi! How are you?") -> waiting for User Reply 1
-    // 1: User replying ("I'm doing well, thank you!")
-    // 2: Bot replied ("Awesome! Ready for our practice call?") -> waiting for User Reply 2
-    // 3: User replying ("Yes, ready to practice!")
-    // 4: Bot farewell ("Wonderful! Have a great day, bye bye! 👋")
-    @State private var convoTurn: Int = 0
 
     public init(
         state: AppState,
@@ -133,6 +771,9 @@ public struct DialSceneIntroView: View {
                 floatAnim = true
             }
         }
+        .onDisappear {
+            introEngine.stopAllAudio()
+        }
     }
 
     // MARK: - Top Navigation Bar
@@ -140,11 +781,13 @@ public struct DialSceneIntroView: View {
         HStack {
             if step != .wellDone {
                 BackNavButton {
+                    introEngine.stopAllAudio()
                     state.navigate(to: .homeDashboard, forward: false)
                 }
             }
             Spacer()
             GlassCloseButton {
+                introEngine.stopAllAudio()
                 redirectToRealPractice()
             }
         }
@@ -213,45 +856,36 @@ public struct DialSceneIntroView: View {
         }
     }
 
-    // MARK: - Step 3: Interactive Call Conversation Demo
+    // MARK: - Step 3: Interactive Call Conversation Demo (Powered by LanguageModelSession + Voice)
     private func conversationContent(w: CGFloat, h: CGFloat) -> some View {
-        VStack(spacing: 0) {
+        let isDemoFinished = introEngine.userTurnCount >= 2 && !introEngine.isBotThinking && !introEngine.isListening
+
+        return VStack(spacing: 0) {
             Spacer()
 
             // Chat Messages Floating Directly on Scene
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
-                        // Turn 1: Bot greets
-                        chatBubble(text: "Hi! How are you?", isUser: false)
-                            .id(1)
-
-                        // Turn 2: User reply 1
-                        if convoTurn >= 1 {
-                            chatBubble(text: "I'm doing well, thank you!", isUser: true)
+                        ForEach(introEngine.messages) { msg in
+                            chatBubble(text: msg.text, isUser: msg.isUser)
                                 .transition(.scale.combined(with: .opacity))
-                                .id(2)
+                                .id(msg.id)
                         }
 
-                        // Turn 3: Bot reply
-                        if convoTurn >= 2 {
-                            chatBubble(text: "Awesome! Ready for our practice call?", isUser: false)
-                                .transition(.scale.combined(with: .opacity))
-                                .id(3)
+                        if introEngine.isListening {
+                            chatBubble(
+                                text: introEngine.liveTranscript.isEmpty ? "Listening... speak now" : introEngine.liveTranscript,
+                                isUser: true
+                            )
+                            .opacity(0.88)
+                            .id("intro-live-transcript")
                         }
 
-                        // Turn 4: User reply 2
-                        if convoTurn >= 3 {
-                            chatBubble(text: "Yes, ready to practice!", isUser: true)
-                                .transition(.scale.combined(with: .opacity))
-                                .id(4)
-                        }
-
-                        // Turn 5: Bot farewell
-                        if convoTurn >= 4 {
-                            chatBubble(text: "Wonderful! Have a great day, bye bye! 👋", isUser: false)
-                                .transition(.scale.combined(with: .opacity))
-                                .id(5)
+                        if introEngine.isBotThinking {
+                            chatBubble(text: "Caller is replying...", isUser: false)
+                                .opacity(0.75)
+                                .id("intro-bot-thinking")
                         }
                     }
                     .padding(.horizontal, 24)
@@ -259,9 +893,16 @@ public struct DialSceneIntroView: View {
                     .padding(.bottom, 16)
                 }
                 .frame(maxHeight: min(340, h * 0.44))
-                .onChange(of: convoTurn) { _, newTurn in
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        proxy.scrollTo(newTurn + 1, anchor: .bottom)
+                .onChange(of: introEngine.messages.count) { _, _ in
+                    if let lastId = introEngine.messages.last?.id {
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            proxy.scrollTo(lastId, anchor: .bottom)
+                        }
+                    }
+                }
+                .onChange(of: introEngine.liveTranscript) { _, _ in
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo("intro-live-transcript", anchor: .bottom)
                     }
                 }
             }
@@ -269,9 +910,10 @@ public struct DialSceneIntroView: View {
             Spacer()
 
             // Dynamic Microphone Prompt & Button or Continue Button (Constant bottom position)
-            if convoTurn >= 4 {
+            if isDemoFinished {
                 VStack(spacing: 16) {
                     DialGlassActionButton(title: "Continue") {
+                        introEngine.stopAllAudio()
                         goToStep(.wellDone)
                     }
                 }
@@ -281,10 +923,10 @@ public struct DialSceneIntroView: View {
                 VStack(spacing: 0) {
                     // Universal Purple Glass Microphone Control
                     UniversalMicrophoneButton(
-                        isListening: isListening,
-                        disabled: isListening || convoTurn == 1 || convoTurn == 3
+                        isListening: introEngine.isListening,
+                        disabled: introEngine.isBotThinking
                     ) {
-                        triggerUserTurn()
+                        introEngine.toggleMicrophone()
                     }
 
                     // Instructions cue
@@ -298,19 +940,25 @@ public struct DialSceneIntroView: View {
                 }
             }
         }
+        .onAppear {
+            introEngine.startScenario("Quick Demo", isIntroDemo: true)
+        }
+        .onDisappear {
+            introEngine.stopAllAudio()
+        }
     }
 
     private var micPromptText: String {
-        if isListening {
-            return "Listening"
-        } else if convoTurn == 0 {
-            return "Tap and hold to say: \"I'm doing well, thank you!\""
-        } else if convoTurn == 2 {
-            return "Tap and hold to say: \"Yes, ready to practice!\""
-        } else if convoTurn >= 4 {
-            return "Call completed! Good job."
+        if introEngine.isListening {
+            return "Listening... Tap mic when you finish speaking"
+        } else if introEngine.isBotThinking {
+            return "Caller is replying..."
+        } else if introEngine.userTurnCount == 0 {
+            return "Tap mic and reply naturally (e.g., \"I'm doing well, thank you!\")"
+        } else if introEngine.userTurnCount == 1 {
+            return "Tap mic and reply (e.g., \"Yes, ready to practice!\")"
         } else {
-            return "Caller is speaking"
+            return "Call completed! Good job."
         }
     }
 
@@ -352,40 +1000,6 @@ public struct DialSceneIntroView: View {
                 .shadow(color: Color.black.opacity(0.25), radius: 6, x: 0, y: 3)
 
             if !isUser { Spacer(minLength: 40) }
-        }
-    }
-
-    private func triggerUserTurn() {
-        guard !isListening else { return }
-        isListening = true
-        pulseMic = true
-
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_400_000_000)
-            isListening = false
-            pulseMic = false
-
-            if convoTurn == 0 {
-                // User spoke reply 1
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-                    convoTurn = 1
-                }
-                // Bot speaks reply after 1s
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-                    convoTurn = 2
-                }
-            } else if convoTurn == 2 {
-                // User spoke reply 2
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-                    convoTurn = 3
-                }
-                // Bot speaks farewell after 1s
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-                    convoTurn = 4
-                }
-            }
         }
     }
 
@@ -693,11 +1307,8 @@ public struct DialSceneView: View {
 
     @State private var selectedScenario = "Ordering at a Café"
     @State private var stage: Stage
-    @State private var isListening: Bool = false
-    @State private var conversationStep = 0
-    @State private var micPhase: DialMicPhase = .idle
-    @State private var hasSpoken: Bool = false
-    @State private var turnTask: Task<Void, Never>?
+    @State private var engine = DialSceneConversationEngine()
+    @State private var selectedAnalysisWords: Set<String> = []
 
     private enum Stage {
         case intro
@@ -758,9 +1369,33 @@ public struct DialSceneView: View {
     private var header: some View {
         HStack {
             BackNavButton {
-                state.navigate(to: .homeDashboard, forward: false)
+                engine.stopAllAudio()
+                if stage == .conversation {
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                        stage = .scenarios
+                    }
+                } else {
+                    state.navigate(to: .homeDashboard, forward: false)
+                }
             }
             Spacer()
+            if stage == .conversation {
+                Button {
+                    engine.isVoiceOutputEnabled.toggle()
+                    if !engine.isVoiceOutputEnabled {
+                        engine.stopAllAudio()
+                    }
+                } label: {
+                    Image(systemName: engine.isVoiceOutputEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Color.white.opacity(0.12))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(engine.isVoiceOutputEnabled ? "Mute caller voice" : "Unmute caller voice")
+            }
         }
         .padding(.horizontal, 24)
         .padding(.top, 16)
@@ -786,7 +1421,9 @@ public struct DialSceneView: View {
                     ForEach(scenarios, id: \.0) { scenario in
                         Button {
                             selectedScenario = scenario.0
-                            stage = .conversation
+                            withAnimation(.spring(response: 0.42, dampingFraction: 0.85)) {
+                                stage = .conversation
+                            }
                         } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: scenario.2)
@@ -828,41 +1465,94 @@ public struct DialSceneView: View {
     private var conversationView: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Text(selectedScenario)
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(selectedScenario)
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(engine.isListening ? Color.green : (engine.isBotSpeaking ? StamerleeTheme.primaryBlue : Color.white.opacity(0.45)))
+                        .frame(width: 7, height: 7)
+                    Text(engine.statusHint)
+                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
 
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        ForEach(Array(conversationMessages.prefix(conversationStep + 1).enumerated()), id: \.offset) { index, message in
+                        ForEach(engine.messages) { message in
                             bubble(message.speaker, message.text, isUser: message.isUser)
-                                .id(index)
+                                .id(message.id)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
+                        if engine.isListening {
+                            bubble(
+                                "You (Listening...)",
+                                engine.liveTranscript.isEmpty ? "Speak into the microphone..." : engine.liveTranscript,
+                                isUser: true
+                            )
+                            .opacity(0.88)
+                            .id("live-user-transcript")
+                            .transition(.opacity)
+                        }
+
+                        if engine.isBotThinking {
+                            bubble(
+                                engine.botSpeakerName,
+                                "Replying...",
+                                isUser: false
+                            )
+                            .opacity(0.75)
+                            .id("bot-thinking-bubble")
+                            .transition(.opacity)
                         }
                     }
                     .padding(.horizontal, 24)
-                    .padding(.top, 24)
-                    .padding(.bottom, 8)
+                    .padding(.top, 20)
+                    .padding(.bottom, 12)
                 }
                 .scrollIndicators(.hidden)
                 .frame(maxHeight: .infinity)
-                .onChange(of: conversationStep) { _, newStep in
-                    withAnimation(.easeOut(duration: 0.3)) {
-                        proxy.scrollTo(newStep, anchor: .bottom)
+                .onChange(of: engine.messages.count) { _, _ in
+                    if let lastId = engine.messages.last?.id {
+                        withAnimation(.easeOut(duration: 0.3)) {
+                            proxy.scrollTo(lastId, anchor: .bottom)
+                        }
+                    }
+                }
+                .onChange(of: engine.liveTranscript) { _, _ in
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo("live-user-transcript", anchor: .bottom)
+                    }
+                }
+                .onChange(of: engine.isBotThinking) { _, thinking in
+                    if thinking {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo("bot-thinking-bubble", anchor: .bottom)
+                        }
                     }
                 }
             }
 
             VStack(spacing: 0) {
-                UniversalMicrophoneButton(isListening: micPhase != .idle, disabled: false, action: micTapped)
+                UniversalMicrophoneButton(
+                    isListening: engine.isListening,
+                    disabled: engine.isBotThinking,
+                    action: { engine.toggleMicrophone() }
+                )
 
                 ZStack {
-                    if hasSpoken {
+                    if engine.userTurnCount >= 1 {
                         PrimaryActionButton(title: "Finish") {
-                            turnTask?.cancel()
+                            engine.stopAllAudio()
+                            state.hasAttemptedDialScene = true
                             state.hasCompletedDialScene = true
                             stage = .analysis
                         }
@@ -877,117 +1567,13 @@ public struct DialSceneView: View {
             .frame(maxWidth: .infinity)
         }
         .onAppear {
-            conversationStep = 0
-            micPhase = .idle
-            hasSpoken = false
+            state.hasAttemptedDialScene = true
+            engine.startScenario(selectedScenario, isIntroDemo: false)
         }
-        .onDisappear { turnTask?.cancel() }
-        .sensoryFeedback(.impact(weight: .heavy), trigger: micPhase)
-    }
-
-    // MARK: - Mic turn logic
-
-    private var userHasNextLine: Bool {
-        let next = conversationStep + 1
-        return next < conversationMessages.count && conversationMessages[next].isUser
-    }
-
-    private var nextUserLine: String? {
-        userHasNextLine ? conversationMessages[conversationStep + 1].text : nil
-    }
-
-    private func micTapped() {
-        switch micPhase {
-        case .idle:
-            guard userHasNextLine else { return }
-            startTurn()
-        case .listening:
-            endTurn()
+        .onDisappear {
+            engine.stopAllAudio()
         }
-    }
-
-    /// User taps the mic: start listening. The mic just pulses; nothing is revealed yet.
-    private func startTurn() {
-        turnTask?.cancel()
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { micPhase = .listening }
-        isListening = true
-        // TODO: hook real speech recognition in here (start recording).
-    }
-
-    /// User taps the mic again ("I'm done"): show their message, then the other
-    /// person replies. Everything is driven by the user's taps, not by a timer.
-    private func endTurn() {
-        guard micPhase == .listening else { return }
-        // TODO: stop real speech recognition here.
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { micPhase = .idle }
-        isListening = false
-
-        // Reveal the user's line right now
-        guard userHasNextLine else { return }
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
-            conversationStep += 1
-            hasSpoken = true               // Finish button appears
-        }
-
-        // Then the other person answers (short natural pause only)
-        let next = conversationStep + 1
-        guard next < conversationMessages.count, !conversationMessages[next].isUser else { return }
-        turnTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled else { return }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { conversationStep += 1 }
-        }
-    }
-
-    /// Each scenario has its own script: bot line, your line, bot, you, bot, you.
-    private var conversationMessages: [(speaker: String, text: String, isUser: Bool)] {
-        switch selectedScenario {
-        case "Ordering at a Restaurant":
-            return [
-                ("Waiter", "Welcome! Are you ready to order?", false),
-                ("You", "Yes, I'd like the pasta, please.", true),
-                ("Waiter", "Excellent choice. Anything to drink?", false),
-                ("You", "A glass of water, please.", true),
-                ("Waiter", "Would you like to see the dessert menu later?", false),
-                ("You", "Maybe later. Thank you!", true)
-            ]
-        case "Checking into a Hotel":
-            return [
-                ("Receptionist", "Good evening! Do you have a reservation?", false),
-                ("You", "Yes, it's under the name Alex.", true),
-                ("Receptionist", "Found it! Two nights, is that right?", false),
-                ("You", "Yes, that's correct.", true),
-                ("Receptionist", "Here's your key. Breakfast starts at 7 AM.", false),
-                ("You", "Thank you very much!", true)
-            ]
-        case "At a Hair Salon":
-            return [
-                ("Stylist", "Hi there! What are we doing today?", false),
-                ("You", "Just a trim, please.", true),
-                ("Stylist", "Sure! How much would you like off?", false),
-                ("You", "About two inches, please.", true),
-                ("Stylist", "Perfect. Would you like a wash first?", false),
-                ("You", "Yes, please. Thank you!", true)
-            ]
-        case "At a Grocery Store":
-            return [
-                ("Staff", "Hello! Can I help you find something?", false),
-                ("You", "Where can I find the milk?", true),
-                ("Staff", "Aisle three, right next to the eggs.", false),
-                ("You", "Thank you. Do you have fresh bread?", true),
-                ("Staff", "Yes, the bakery section is at the back.", false),
-                ("You", "Great, thanks for your help!", true)
-            ]
-        default: // Ordering at a Café
-            return [
-                ("Barista", "Hi! What can I get for you today?", false),
-                ("You", "A medium iced latte, please.", true),
-                ("Barista", "Sure! Any milk preference?", false),
-                ("You", "Whole milk, with one vanilla.", true),
-                ("Barista", "Got it! Anything else today?", false),
-                ("You", "No, that's all. Thank you!", true)
-            ]
-        }
+        .sensoryFeedback(.impact(weight: .heavy), trigger: engine.isListening)
     }
 
     private func bubble(_ speaker: String, _ text: String, isUser: Bool) -> some View {
@@ -1014,6 +1600,8 @@ public struct DialSceneView: View {
             maxScoreText: "/ 10",
             subtitle: "Great job completing your conversation session!",
             affirmation: "Great progress today!",
+            wordsList: engine.practicedWords.isEmpty ? sampleWords : engine.practicedWords,
+            selectedWords: $selectedAnalysisWords,
             onDone: {
                 state.navigate(to: .homeDashboard)
             }

@@ -5,10 +5,12 @@ import SwiftUI
 // Matches "prolonged easy level", "prolonged medium level", and "pro res" screenshots
 // =============================================================================
 
-// MARK: - 1. Prolonged Practice Screen (Supports Easy, Medium & Hard)
+// MARK: - 1. Prolonged Practice Screen (Supports Words, Sentences & Paragraphs)
 public struct ProlongedPracticeView: View {
     @Bindable public var state: AppState
-    @State private var showAnalysis: Bool = false
+    @State private var fetchedPrompts: [String] = []
+    @State private var isLoading: Bool = true
+    @State private var errorMessage: String?
 
     private var isSentences: Bool {
         state.selectedDifficulty == "Sentences"
@@ -22,65 +24,200 @@ public struct ProlongedPracticeView: View {
         state.selectedDifficulty
     }
 
-    private var scoreText: String {
-        switch level {
-        case "Paragraphs", "Hard":
-            return "7.9"
-        case "Sentences", "Medium":
-            return "8.5"
-        default:
-            return "8.8"
-        }
-    }
-
-    private var practicePhrases: [String] {
-        if isParagraphs {
-            return [
-                "I wwouldd rreally likke a cup of coffee",
-                "The wweather is bbeautiful this morning",
-                "Coulld youu pleeasse reppeat thaat slowwlyy",
-                "I am feeelingg caalm and conffident tooday"
-            ]
-        } else if isSentences {
-            return [
-                "I lovve sspiiderrmaann",
-                "Ggood mmoorrning friieend",
-                "Ppleease passs the waatter",
-                "The trrain arrives at noon"
-            ]
-        } else {
-            return [
-                "Wattttter",
-                "Sssssun",
-                "Mmmorning",
-                "Ppplease",
-                "Ggardenn",
-                "Wwindoww",
-                "Bbreathe",
-                "Qquiett"
-            ]
-        }
-    }
-
     public init(state: AppState) {
         self.state = state
     }
 
     public var body: some View {
-        SpeakPracticeScreen(
-            prompts: practicePhrases,
-            allowsMultilinePrompt: isSentences || isParagraphs,
-            showBackgroundImages: true,
-            onBack: {
-                state.navigate(to: .prolongedSpeechDifficulty, forward: false)
-            },
-            onFinish: {
-                if state.selectedDifficulty == "Words" {
-                    state.hasAttemptedProlongedEasy = true
-                }
-                state.navigate(to: .prolongedAnalysis)
+        Group {
+            if isLoading {
+                loadingView
+            } else if let errorMessage {
+                errorView(message: errorMessage)
+            } else {
+                SpeakPracticeScreen(
+                    prompts: fetchedPrompts,
+                    allowsMultilinePrompt: isSentences || isParagraphs,
+                    showBackgroundImages: true,
+                    onBack: {
+                        state.navigate(to: .prolongedSpeechDifficulty, forward: false)
+                    },
+                    onFinish: {
+                        if state.selectedDifficulty == "Words" {
+                            state.hasAttemptedProlongedEasy = true
+                        }
+                        state.navigate(to: .prolongedAnalysis)
+                    }
+                )
             }
-        )
+        }
+        .task(id: level) {
+            await loadPrompts()
+        }
+    }
+
+    private var loadingView: some View {
+        ZStack(alignment: .top) {
+            StamerleeTheme.backgroundDark.ignoresSafeArea()
+            BackgroundImagesDecorationView()
+
+            VStack(spacing: 0) {
+                HStack {
+                    BackNavButton {
+                        state.navigate(to: .prolongedSpeechDifficulty, forward: false)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+
+                Spacer()
+
+                VStack(spacing: 16) {
+                    ProgressView()
+                        .scaleEffect(1.2)
+                        .tint(.white)
+                    Text("Fetching random \(level.lowercased())...")
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+
+                Spacer()
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func errorView(message: String) -> some View {
+        ZStack(alignment: .top) {
+            StamerleeTheme.backgroundDark.ignoresSafeArea()
+            BackgroundImagesDecorationView()
+
+            VStack(spacing: 0) {
+                HStack {
+                    BackNavButton {
+                        state.navigate(to: .prolongedSpeechDifficulty, forward: false)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+
+                Spacer()
+
+                VStack(spacing: 16) {
+                    Text(message)
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+
+                    PrimaryActionButton(title: "Try Again") {
+                        Task { await loadPrompts() }
+                    }
+                    .padding(.horizontal, 48)
+                }
+
+                Spacer()
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    @MainActor
+    private func loadPrompts() async {
+        isLoading = true
+        errorMessage = nil
+        do {
+            let prompts = try await ProlongedSpeechAPIService.fetchPrompts(for: level)
+            fetchedPrompts = prompts
+        } catch {
+            fetchedPrompts = []
+            errorMessage = "Could not load random \(level.lowercased()) right now. Please check your internet connection and try again."
+        }
+        isLoading = false
+    }
+}
+
+// MARK: - Free Random API Service for Prolonged Speech
+private enum ProlongedSpeechAPIError: Error {
+    case invalidURL
+    case invalidResponse
+    case emptyResults
+}
+
+private struct DummyJSONQuote: Decodable {
+    let quote: String
+}
+
+private enum ProlongedSpeechAPIService {
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    static func fetchPrompts(for difficulty: String) async throws -> [String] {
+        switch difficulty {
+        case "Paragraphs", "Hard":
+            return try await fetchRandomSentences(count: 5, preferLonger: true)
+        case "Sentences", "Medium":
+            return try await fetchRandomSentences(count: 6, preferLonger: false)
+        default:
+            return try await fetchRandomWords(count: 8)
+        }
+    }
+
+    private static func fetchRandomWords(count: Int) async throws -> [String] {
+        let endpoints = [
+            "https://random-word-api.vercel.app/api?words=\(count)",
+            "https://random-word-api.herokuapp.com/word?number=\(count)"
+        ]
+
+        for endpoint in endpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            do {
+                let (data, response) = try await session.data(from: url)
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    continue
+                }
+                let rawWords = try JSONDecoder().decode([String].self, from: data)
+                let cleaned = rawWords
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).capitalized }
+                    .filter { !$0.isEmpty }
+                if !cleaned.isEmpty {
+                    return cleaned
+                }
+            } catch {
+                continue
+            }
+        }
+        throw ProlongedSpeechAPIError.emptyResults
+    }
+
+    private static func fetchRandomSentences(count: Int, preferLonger: Bool) async throws -> [String] {
+        guard let url = URL(string: "https://dummyjson.com/quotes/random/\(count)") else {
+            throw ProlongedSpeechAPIError.invalidURL
+        }
+        let (data, response) = try await session.data(from: url)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw ProlongedSpeechAPIError.invalidResponse
+        }
+        let quotes = try JSONDecoder().decode([DummyJSONQuote].self, from: data)
+        let cleaned: [String] = quotes.compactMap { item in
+            let text = item.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            if !preferLonger, let firstPeriod = text.firstIndex(of: ".") {
+                let firstSentence = String(text[...firstPeriod]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return firstSentence.isEmpty ? text : firstSentence
+            }
+            return text
+        }
+        guard !cleaned.isEmpty else {
+            throw ProlongedSpeechAPIError.emptyResults
+        }
+        return cleaned
     }
 }
 

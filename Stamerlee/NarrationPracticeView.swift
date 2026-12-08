@@ -1,12 +1,18 @@
 import SwiftUI
 import AVFoundation
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 // MARK: - Narration Practice
-/// Guided narration practice with a level-specific prompt and analysis result.
+/// Guided narration practice with an on-device FoundationModels prompt and analysis result.
 public struct NarrationPracticeView: View {
     @Bindable public var state: AppState
     @State private var showAnalysis = false
     @State private var isListening = false
+    @State private var generatedQuestion: String?
+    @State private var isGeneratingQuestion = false
+    @State private var generationError: String?
 
     public init(state: AppState) {
         self.state = state
@@ -14,19 +20,14 @@ public struct NarrationPracticeView: View {
 
     private var difficulty: String { state.selectedNarrationDifficulty }
 
-    private var prompt: String {
-        switch difficulty {
-        case "Medium": return "Describe what happened first,\nthen explain what happens next"
-        case "Hard": return "Tell a complete story with a beginning,\nmiddle, and ending"
-        default: return "Describe yourself and your hobbies"
-        }
-    }
-
     public var body: some View {
         ZStack(alignment: .top) {
             StamerleeTheme.backgroundDark.ignoresSafeArea()
             BackgroundImagesDecorationView()
             if showAnalysis { analysisView } else { practiceView }
+        }
+        .task(id: difficulty) {
+            await loadQuestion()
         }
     }
 
@@ -35,6 +36,23 @@ public struct NarrationPracticeView: View {
             HStack {
                 BackNavButton { state.navigate(to: .homeDashboard, forward: false) }
                 Spacer()
+                Button {
+                    Task { await loadQuestion() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("New Question")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(0.14))
+                    .clipShape(Capsule())
+                }
+                .disabled(isGeneratingQuestion)
+                .opacity(isGeneratingQuestion ? 0.6 : 1.0)
             }
             .padding(.horizontal, 24)
             .padding(.top, 16)
@@ -45,42 +63,96 @@ public struct NarrationPracticeView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 22)
 
-            Text(prompt)
+            Text("Speak freely for 2–3 minutes to answer the question below.")
                 .font(.system(size: 14, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(.white.opacity(0.85))
                 .padding(.horizontal, 24)
-                .padding(.top, 10)
+                .padding(.top, 8)
 
             SelfieCameraPreview()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .padding(.horizontal, 24)
-                .padding(.top, 24)
+                .padding(.top, 20)
 
-            Text(prompt)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color.white)
-                .clipShape(Capsule())
-                .frame(maxWidth: .infinity)
+            promptCard
                 .padding(.horizontal, 24)
-                .padding(.top, 12)
+                .padding(.top, 14)
 
-            Spacer()
+            Spacer(minLength: 12)
 
             PulsingMicrophoneButton(isListening: $isListening) {
                 isListening.toggle()
             }
             .frame(maxWidth: .infinity)
-            .padding(.bottom, 26)
+            .padding(.bottom, 22)
 
             PrimaryActionButton(title: "Finish") { complete() }
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 24)
         }
+    }
+
+    @ViewBuilder
+    private var promptCard: some View {
+        VStack(spacing: 8) {
+            if isGeneratingQuestion {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .tint(.black)
+                    Text("Generating a 2–3 min question...")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.black)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else if let question = generatedQuestion {
+                Text(question)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.black)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else if let generationError {
+                VStack(spacing: 8) {
+                    Text(generationError)
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                    Button("Try Again") {
+                        Task { await loadQuestion() }
+                    }
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(StamerleeTheme.accentPurpleLight)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Color.white.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+        }
+    }
+
+    @MainActor
+    private func loadQuestion() async {
+        isGeneratingQuestion = true
+        generationError = nil
+        do {
+            generatedQuestion = try await NarrationQuestionGenerator.generateQuestion(difficulty: difficulty)
+        } catch {
+            generatedQuestion = nil
+            generationError = error.localizedDescription
+        }
+        isGeneratingQuestion = false
     }
 
     private var wordsList: [String] {
@@ -217,6 +289,76 @@ final class CameraPreviewView: UIView {
         DispatchQueue.global(qos: .userInitiated).async { [session] in
             session.startRunning()
         }
+    }
+}
+
+// MARK: - On-Device FoundationModels Question Generator
+private enum NarrationQuestionError: LocalizedError {
+    case unsupportedOS
+    case modelUnavailable
+    case emptyResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedOS:
+            return "On-device question generation requires iOS 26 or later."
+        case .modelUnavailable:
+            return "Apple Intelligence is not available on this device. Enable Apple Intelligence in Settings to generate a narration question."
+        case .emptyResponse:
+            return "Could not generate a question right now. Please try again."
+        }
+    }
+}
+
+private enum NarrationQuestionGenerator {
+    static func generateQuestion(difficulty: String) async throws -> String {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            let model = SystemLanguageModel.default
+            guard model.isAvailable else {
+                throw NarrationQuestionError.modelUnavailable
+            }
+
+            let levelGuidance: String
+            switch difficulty {
+            case "Medium":
+                levelGuidance = "Ask for a descriptive story or sequence of events from their life or imagination that takes 2–3 minutes to explain clearly."
+            case "Hard":
+                levelGuidance = "Ask a deep, reflective, or thought-provoking open-ended question with multiple angles so the speaker can build a rich 2–3 minute response."
+            default:
+                levelGuidance = "Ask an approachable, warm, everyday open-ended question that invites a relaxed 2–3 minute personal response."
+            }
+
+            let session = LanguageModelSession(
+                instructions: """
+                You are a supportive speech-therapy coach creating a narration prompt.
+                Generate exactly ONE genuine, open-ended question that a person can answer aloud in 2 to 3 minutes.
+                \(levelGuidance)
+                Rules:
+                - Output ONLY the question text.
+                - Do not include quotation marks, numbering, bullet points, labels, or extra commentary.
+                - Make it conversational, specific enough to spark ideas, and natural to answer in 2–3 minutes.
+                """
+            )
+
+            let entropy = UUID().uuidString.prefix(8)
+            let prompt = "Create one fresh, original 2–3 minute narration question (variation \(entropy))."
+            let options = GenerationOptions(temperature: 0.95)
+            let response = try await session.respond(to: prompt, options: options)
+            let cleaned = response.content
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'"))
+
+            guard !cleaned.isEmpty else {
+                throw NarrationQuestionError.emptyResponse
+            }
+            return cleaned
+        } else {
+            throw NarrationQuestionError.unsupportedOS
+        }
+        #else
+        throw NarrationQuestionError.unsupportedOS
+        #endif
     }
 }
 
