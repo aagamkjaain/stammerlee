@@ -36,23 +36,6 @@ public struct NarrationPracticeView: View {
             HStack {
                 BackNavButton { state.navigate(to: .homeDashboard, forward: false) }
                 Spacer()
-                Button {
-                    Task { await loadQuestion() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("New Question")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.14))
-                    .clipShape(Capsule())
-                }
-                .disabled(isGeneratingQuestion)
-                .opacity(isGeneratingQuestion ? 0.6 : 1.0)
             }
             .padding(.horizontal, 24)
             .padding(.top, 16)
@@ -144,10 +127,16 @@ public struct NarrationPracticeView: View {
 
     @MainActor
     private func loadQuestion() async {
+        if let prefetched = state.prefetchedNarrationQuestion {
+            generatedQuestion = prefetched
+            generationError = nil
+            isGeneratingQuestion = false
+            return
+        }
         isGeneratingQuestion = true
         generationError = nil
         do {
-            generatedQuestion = try await NarrationQuestionGenerator.generateQuestion(difficulty: difficulty)
+            generatedQuestion = try await state.getOrGenerateNarrationQuestion()
         } catch {
             generatedQuestion = nil
             generationError = error.localizedDescription
@@ -310,7 +299,7 @@ private enum NarrationQuestionError: LocalizedError {
     }
 }
 
-private enum NarrationQuestionGenerator {
+enum NarrationQuestionGenerator {
     static func generateQuestion(difficulty: String) async throws -> String {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *) {

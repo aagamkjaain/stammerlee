@@ -526,8 +526,117 @@ public final class AppState {
         hasCompletedBeatBuddy = true
     }
 
+    @MainActor
     public func completeNarration() {
         completedNarrationDifficulties.insert("Completed")
+        prefetchedNarrationQuestion = nil
+        narrationPrefetchTask?.cancel()
+        narrationPrefetchTask = nil
+        prefetchNarrationQuestion(force: true)
+    }
+
+    // MARK: - Seamless Background Prefetching
+    public var prefetchedNarrationQuestion: String? = nil
+    private var narrationPrefetchTask: Task<String, Error>? = nil
+    private var narrationPrefetchDifficulty: String? = nil
+
+    public var prefetchedProlongedPrompts: [String: [String]] = [:]
+    private var prolongedPrefetchTasks: [String: Task<[String], Error>] = [:]
+
+    @MainActor
+    public func prefetchNarrationQuestion(force: Bool = false) {
+        let difficulty = selectedNarrationDifficulty
+        if !force {
+            if narrationPrefetchDifficulty == difficulty,
+               (prefetchedNarrationQuestion != nil || narrationPrefetchTask != nil) {
+                return
+            }
+        }
+        narrationPrefetchTask?.cancel()
+        narrationPrefetchDifficulty = difficulty
+        if force {
+            prefetchedNarrationQuestion = nil
+        }
+
+        let task = Task<String, Error> {
+            let question = try await NarrationQuestionGenerator.generateQuestion(difficulty: difficulty)
+            await MainActor.run {
+                if self.narrationPrefetchDifficulty == difficulty {
+                    self.prefetchedNarrationQuestion = question
+                    self.narrationPrefetchTask = nil
+                }
+            }
+            return question
+        }
+        narrationPrefetchTask = task
+    }
+
+    @MainActor
+    public func getOrGenerateNarrationQuestion() async throws -> String {
+        let difficulty = selectedNarrationDifficulty
+        if narrationPrefetchDifficulty == difficulty, let cached = prefetchedNarrationQuestion {
+            return cached
+        }
+        if narrationPrefetchDifficulty != difficulty || narrationPrefetchTask == nil {
+            prefetchNarrationQuestion(force: true)
+        }
+        guard let task = narrationPrefetchTask else {
+            return try await NarrationQuestionGenerator.generateQuestion(difficulty: difficulty)
+        }
+        return try await task.value
+    }
+
+    @MainActor
+    public func prefetchUnlockedProlongedLevels() {
+        prefetchProlongedPrompts(for: "Words")
+        if completedProlongedDifficulties.contains("Words") {
+            prefetchProlongedPrompts(for: "Sentences")
+        }
+        if completedProlongedDifficulties.contains("Sentences") {
+            prefetchProlongedPrompts(for: "Paragraphs")
+        }
+    }
+
+    @MainActor
+    public func prefetchProlongedPrompts(for difficulty: String, force: Bool = false) {
+        if !force {
+            if prefetchedProlongedPrompts[difficulty] != nil || prolongedPrefetchTasks[difficulty] != nil {
+                return
+            }
+        }
+        prolongedPrefetchTasks[difficulty]?.cancel()
+        if force {
+            prefetchedProlongedPrompts[difficulty] = nil
+        }
+
+        let task = Task<[String], Error> {
+            let prompts = try await ProlongedSpeechAPIService.fetchPrompts(for: difficulty)
+            await MainActor.run {
+                self.prefetchedProlongedPrompts[difficulty] = prompts
+                self.prolongedPrefetchTasks[difficulty] = nil
+            }
+            return prompts
+        }
+        prolongedPrefetchTasks[difficulty] = task
+    }
+
+    @MainActor
+    public func getOrFetchProlongedPrompts(for difficulty: String) async throws -> [String] {
+        if let cached = prefetchedProlongedPrompts[difficulty], !cached.isEmpty {
+            prefetchedProlongedPrompts[difficulty] = nil
+            prefetchProlongedPrompts(for: difficulty, force: true)
+            return cached
+        }
+        if prolongedPrefetchTasks[difficulty] == nil {
+            prefetchProlongedPrompts(for: difficulty, force: true)
+        }
+        guard let task = prolongedPrefetchTasks[difficulty] else {
+            return try await ProlongedSpeechAPIService.fetchPrompts(for: difficulty)
+        }
+        let prompts = try await task.value
+        prefetchedProlongedPrompts[difficulty] = nil
+        prefetchProlongedPrompts(for: difficulty, force: true)
+        return prompts
     }
 }
 

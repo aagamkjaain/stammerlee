@@ -126,10 +126,18 @@ public struct ProlongedPracticeView: View {
 
     @MainActor
     private func loadPrompts() async {
+        if let cached = state.prefetchedProlongedPrompts[level], !cached.isEmpty {
+            fetchedPrompts = cached
+            errorMessage = nil
+            isLoading = false
+            state.prefetchedProlongedPrompts[level] = nil
+            state.prefetchProlongedPrompts(for: level, force: true)
+            return
+        }
         isLoading = true
         errorMessage = nil
         do {
-            let prompts = try await ProlongedSpeechAPIService.fetchPrompts(for: level)
+            let prompts = try await state.getOrFetchProlongedPrompts(for: level)
             fetchedPrompts = prompts
         } catch {
             fetchedPrompts = []
@@ -150,7 +158,7 @@ private struct DummyJSONQuote: Decodable {
     let quote: String
 }
 
-private enum ProlongedSpeechAPIService {
+enum ProlongedSpeechAPIService {
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10

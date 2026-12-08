@@ -113,6 +113,7 @@ public struct NarrationIntroView: View {
             withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
                 floatAnim = true
             }
+            state.prefetchNarrationQuestion()
         }
     }
 

@@ -69,6 +69,9 @@ public struct ProlongedSpeechDifficultyView: View {
                 Spacer()
             }
         }
+        .onAppear {
+            state.prefetchUnlockedProlongedLevels()
+        }
         .alert("Level Locked", isPresented: $showLockedAlert) {
             Button("Got it", role: .cancel) {}
         } message: {
