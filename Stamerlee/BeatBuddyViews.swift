@@ -640,7 +640,7 @@ public struct BeatBuddyPracticeView: View {
 
     @State private var metronomeTask: Task<Void, Never>?
 
-    private let popPlayer = BeatMetronomePlayer.shared
+    private var popPlayer: BeatMetronomePlayer { BeatMetronomePlayer.shared }
 
     public init(state: AppState, onBack: (() -> Void)? = nil, onFinish: (() -> Void)? = nil) {
         self.state = state
@@ -1113,9 +1113,7 @@ final class BeatMetronomePlayer: @unchecked Sendable {
     private var playerIndex = 0
     private let lock = NSLock()
 
-    private init() {
-        setup()
-    }
+    private init() {}
 
     private func setup() {
         let url = Bundle.main.url(forResource: "pop", withExtension: "mp3")
@@ -1127,8 +1125,11 @@ final class BeatMetronomePlayer: @unchecked Sendable {
         }
 
         do {
-            try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default, options: .mixWithOthers)
-            try AVAudioSession.sharedInstance().setActive(true)
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playAndRecord {
+                try session.setCategory(.ambient, mode: .default, options: .mixWithOthers)
+                try session.setActive(true)
+            }
 
             for _ in 0..<3 {
                 if let p = try? AVAudioPlayer(contentsOf: soundURL) {
@@ -1246,10 +1247,10 @@ public struct BeatBuddyIntroView: View {
     @State private var confettiCounter = 0
     @State private var wellDoneBurst = false
     @State private var isBeating = false
-    @State private var metronomeTimer: Timer?
+    @State private var metronomeTask: Task<Void, Never>?
 
     private let demoWords = ["Water", "Coffee"]
-    private let popPlayer = BeatMetronomePlayer.shared
+    private var popPlayer: BeatMetronomePlayer { BeatMetronomePlayer.shared }
 
     private let yellowConfettiColors: [Color] = [
         Color.yellow,
@@ -1659,27 +1660,37 @@ public struct BeatBuddyIntroView: View {
     private func startMetronome() {
         stopMetronome()
         activeSyllableIndex = 0
-        let interval = 60.0 / 75.0 // 75 BPM for relaxed demonstration
+        let intervalNanos: UInt64 = UInt64((60.0 / 75.0) * 1_000_000_000) // 75 BPM for relaxed demonstration
+        let pulseNanos: UInt64 = 180_000_000
 
-        metronomeTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
-            let syllables = currentSyllables
-            guard !syllables.isEmpty else { return }
+        metronomeTask = Task { @MainActor in
+            let generator = UIImpactFeedbackGenerator(style: .light)
+            generator.prepare()
 
-            activeSyllableIndex = (activeSyllableIndex + 1) % syllables.count
-            isBeating = true
-            popPlayer.playPop()
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: intervalNanos - pulseNanos)
+                guard !Task.isCancelled else { break }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                let syllables = currentSyllables
+                guard !syllables.isEmpty else { continue }
+
+                activeSyllableIndex = (activeSyllableIndex + 1) % syllables.count
+                isBeating = true
+                popPlayer.playPop()
+                generator.impactOccurred()
+
+                try? await Task.sleep(nanoseconds: pulseNanos)
+                guard !Task.isCancelled else { break }
                 isBeating = false
             }
         }
     }
 
     private func stopMetronome() {
-        metronomeTimer?.invalidate()
-        metronomeTimer = nil
+        metronomeTask?.cancel()
+        metronomeTask = nil
         isBeating = false
+        popPlayer.stop()
     }
 
     private func advanceDemoWord() {

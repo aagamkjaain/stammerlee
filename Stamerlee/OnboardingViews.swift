@@ -442,10 +442,13 @@ public struct OnboardingNameView: View {
         }
         .onAppear {
             nameInput = state.userName
-            // Open the keyboard and place the cursor in the field immediately.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                nameFieldFocused = true
-            }
+        }
+        .task {
+            // Wait for the navigation slide transition (0.5s spring) to settle
+            // before raising the keyboard so safe-area resizing doesn't jitter mid-slide.
+            try? await Task.sleep(for: .milliseconds(620))
+            guard !Task.isCancelled, !showWelcome, !hasCommitted else { return }
+            nameFieldFocused = true
         }
     }
 

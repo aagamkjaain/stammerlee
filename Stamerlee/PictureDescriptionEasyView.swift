@@ -92,29 +92,6 @@ public struct PictureDescriptionEasyView: View {
         }
     }
 
-    private var wordsList: [String] {
-        switch difficulty {
-        case "Medium":
-            return [
-                "Pathway", "Bridge", "Forest", "Walking", "Together", "Shadows",
-                "Sunlight", "Reflection", "Serene", "Horizon", "Stream", "Nature",
-                "Quiet", "Breeze", "Greenery", "Trail", "Landscape", "Journey"
-            ]
-        case "Hard":
-            return [
-                "Architecture", "Downtown", "Movement", "Pedestrians", "Bicycle", "Boulevard",
-                "Conversation", "Vibrant", "Crossing", "Reflection", "Urban", "Momentum",
-                "Atmosphere", "Dynamic", "Rhythm", "Expression", "Perspective", "Detail"
-            ]
-        default:
-            return [
-                "Sitting", "Steps", "Tree", "Light", "Golden", "Smiling",
-                "Bench", "Purple", "Pet", "White", "Shoes", "People",
-                "Talking", "Dog", "Building", "Friends", "Campus", "Relaxed"
-            ]
-        }
-    }
-
     private var scoreText: String {
         switch difficulty {
         case "Hard":

@@ -174,6 +174,8 @@ public struct HomeDashboardView: View {
         }
         .onAppear {
             cardsAppeared = true
+            state.prefetchUnlockedProlongedLevels()
+            state.prefetchNarrationQuestion()
         }
         .alert(lockedAlertTitle, isPresented: $showLockedAlert) {
             Button("OK", role: .cancel) {}

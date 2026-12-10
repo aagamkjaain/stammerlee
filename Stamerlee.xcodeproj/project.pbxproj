@@ -346,6 +346,8 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Stamerlee;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Stamerlee uses the front camera during narration practice.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Stamerlee uses the microphone to listen to your speech during conversation and fluency practice.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Stamerlee uses speech recognition to transcribe your voice during interactive Dial Scene calls.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -373,6 +375,8 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Stamerlee;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Stamerlee uses the front camera during narration practice.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Stamerlee uses the microphone to listen to your speech during conversation and fluency practice.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Stamerlee uses speech recognition to transcribe your voice during interactive Dial Scene calls.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
