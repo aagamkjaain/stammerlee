@@ -328,6 +328,25 @@ final class UnsplashImageService {
         self.session = session
     }
 
+    private static let defaultSceneQueries: [String] = [
+        "street market",
+        "coffee shop people",
+        "city street",
+        "park picnic",
+        "kitchen cooking",
+        "farmers market",
+        "train station",
+        "beach people",
+        "hiking trail",
+        "dog park",
+        "harbor boats",
+        "bakery",
+        "bookstore",
+        "outdoor dining",
+        "bicycle street",
+        "travel adventure"
+    ]
+
     /// Fetch random photo metadata + downloaded UIImage from Unsplash.
     func fetchRandomPhoto(query: String? = nil) async throws -> (photo: UnsplashPhoto, image: UIImage) {
         guard !accessKey.isEmpty, accessKey != "YOUR_UNSPLASH_ACCESS_KEY" else {
@@ -339,9 +358,11 @@ final class UnsplashImageService {
             URLQueryItem(name: "orientation", value: "landscape"),
             URLQueryItem(name: "content_filter", value: "high"),
         ]
-        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            queryItems.append(URLQueryItem(name: "query", value: query))
-        }
+        let trimmedQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveQuery = (trimmedQuery?.isEmpty == false)
+            ? trimmedQuery!
+            : (Self.defaultSceneQueries.randomElement() ?? "city street")
+        queryItems.append(URLQueryItem(name: "query", value: effectiveQuery))
         components.queryItems = queryItems
 
         guard let url = components.url else {
