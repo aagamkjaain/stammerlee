@@ -512,10 +512,15 @@ public final class AppState {
         }
     }
 
+    @MainActor
     public func completePictureDescription() {
         hasCompletedPictureDescription = true
         hasAttemptedPictureDescription = true
         completedPictureDescriptionDifficulties.insert("Completed")
+        prefetchedPictureDescription = nil
+        pictureDescriptionPrefetchTask?.cancel()
+        pictureDescriptionPrefetchTask = nil
+        prefetchPictureDescription(force: true)
     }
 
     public func attemptPictureDescription() {
@@ -637,6 +642,64 @@ public final class AppState {
         prefetchedProlongedPrompts[difficulty] = nil
         prefetchProlongedPrompts(for: difficulty, force: true)
         return prompts
+    }
+
+    public var prefetchedPictureDescription: PictureDescriptionPromptPayload? = nil
+    private var pictureDescriptionPrefetchTask: Task<PictureDescriptionPromptPayload, Error>? = nil
+
+    @MainActor
+    public func prefetchPictureDescription(force: Bool = false) {
+        if !force {
+            if prefetchedPictureDescription != nil || pictureDescriptionPrefetchTask != nil {
+                return
+            }
+        }
+        pictureDescriptionPrefetchTask?.cancel()
+        if force {
+            prefetchedPictureDescription = nil
+        }
+
+        let task = Task<PictureDescriptionPromptPayload, Error> {
+            let unsplash = UnsplashImageService()
+            let generator = OnDeviceImageQuestionGenerator()
+            let (photo, image) = try await unsplash.fetchRandomPhoto()
+            let questionResult = try await generator.analyzeAndGenerateQuestion(
+                image: image,
+                imageCaptionHint: photo.altDescription ?? photo.description
+            )
+            let result = PictureDescriptionPromptPayload(
+                photo: photo,
+                image: image,
+                questionResult: questionResult
+            )
+            await MainActor.run {
+                self.prefetchedPictureDescription = result
+                self.pictureDescriptionPrefetchTask = nil
+            }
+            return result
+        }
+        pictureDescriptionPrefetchTask = task
+    }
+
+    @MainActor
+    public func getOrFetchPictureDescription() async throws -> PictureDescriptionPromptPayload {
+        if let cached = prefetchedPictureDescription {
+            return cached
+        }
+        if pictureDescriptionPrefetchTask == nil {
+            prefetchPictureDescription(force: true)
+        }
+        guard let task = pictureDescriptionPrefetchTask else {
+            let unsplash = UnsplashImageService()
+            let generator = OnDeviceImageQuestionGenerator()
+            let (photo, image) = try await unsplash.fetchRandomPhoto()
+            let questionResult = try await generator.analyzeAndGenerateQuestion(
+                image: image,
+                imageCaptionHint: photo.altDescription ?? photo.description
+            )
+            return PictureDescriptionPromptPayload(photo: photo, image: image, questionResult: questionResult)
+        }
+        return try await task.value
     }
 }
 
