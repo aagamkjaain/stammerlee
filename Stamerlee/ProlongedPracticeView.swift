@@ -177,7 +177,7 @@ enum ProlongedSpeechAPIService {
         }
     }
 
-    private static func fetchRandomWords(count: Int) async throws -> [String] {
+    static func fetchRandomWords(count: Int) async throws -> [String] {
         let endpoints = [
             "https://random-word-api.vercel.app/api?words=\(count)",
             "https://random-word-api.herokuapp.com/word?number=\(count)"

@@ -307,8 +307,14 @@ enum NarrationQuestionGenerator {
                 """
             )
 
+            let randomWords = (try? await ProlongedSpeechAPIService.fetchRandomWords(count: 3)) ?? []
             let entropy = UUID().uuidString.prefix(8)
-            let prompt = "Create one fresh, original 2–3 minute narration question (variation \(entropy))."
+            let prompt: String
+            if randomWords.isEmpty {
+                prompt = "Create one fresh, original 2–3 minute narration question (variation \(entropy))."
+            } else {
+                prompt = "Create one fresh, original 2–3 minute narration question inspired by one or more of these random words: \(randomWords.joined(separator: ", ")). Make it natural and engaging to talk about for 2–3 minutes (variation \(entropy))."
+            }
             let options = GenerationOptions(temperature: 0.95)
             let response = try await session.respond(to: prompt, options: options)
             let cleaned = response.content
