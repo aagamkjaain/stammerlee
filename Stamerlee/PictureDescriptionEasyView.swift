@@ -259,22 +259,73 @@ enum UnsplashError: LocalizedError {
 }
 
 final class UnsplashImageService {
-    /// Unsplash Access Key from https://unsplash.com/developers
-    static let defaultAccessKey = "RbPYJUELNlTxquy177XhwUnxI3C0tlegCoF-og5x-x0"
+    /// Reads `UNSPLASH_ACCESS_KEY` from process environment, bundled `.env`, Info.plist,
+    /// or the local `.env` file when running in Simulator.
+    static var defaultAccessKey: String {
+        if let envKey = ProcessInfo.processInfo.environment["UNSPLASH_ACCESS_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !envKey.isEmpty {
+            return envKey
+        }
+
+        if let bundledEnvURL = Bundle.main.url(forResource: ".env", withExtension: nil),
+           let key = parseEnvKey("UNSPLASH_ACCESS_KEY", from: bundledEnvURL) {
+            return key
+        }
+
+        if let plistKey = (Bundle.main.object(forInfoDictionaryKey: "UNSPLASH_ACCESS_KEY") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !plistKey.isEmpty {
+            return plistKey
+        }
+
+        #if DEBUG && targetEnvironment(simulator)
+        let localEnvURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent(".env")
+        if let key = parseEnvKey("UNSPLASH_ACCESS_KEY", from: localEnvURL) {
+            return key
+        }
+        #endif
+
+        return ""
+    }
+
+    private static func parseEnvKey(_ key: String, from fileURL: URL) -> String? {
+        guard let contents = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        for line in contents.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+            let parts = trimmed.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let name = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard name == key else { continue }
+            let value = parts[1]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            if !value.isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private static let defaultSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 12
+        return URLSession(configuration: config)
+    }()
 
     private let accessKey: String
     private let session: URLSession
 
     init(
         accessKey: String = UnsplashImageService.defaultAccessKey,
-        session: URLSession = {
-            let config = URLSessionConfiguration.ephemeral
-            config.requestCachePolicy = .reloadIgnoringLocalCacheData
-            config.timeoutIntervalForRequest = 12
-            return URLSession(configuration: config)
-        }()
+        session: URLSession = UnsplashImageService.defaultSession
     ) {
         self.accessKey = accessKey
+        self.session = session
     }
 
     /// Fetch random photo metadata + downloaded UIImage from Unsplash.
@@ -354,7 +405,7 @@ final class OnDeviceImageQuestionGenerator {
             throw ImageAnalysisError.missingCGImage
         }
 
-        let (labels, texts) = try await analyzeImageWithVision(cgImage: cgImage)
+        let (labels, texts) = await analyzeImageWithVision(cgImage: cgImage)
 
         if let aiQuestion = await generateQuestionWithAppleFoundationModel(
             labels: labels,
@@ -378,14 +429,25 @@ final class OnDeviceImageQuestionGenerator {
         )
     }
 
-    private func analyzeImageWithVision(cgImage: CGImage) async throws -> ([String], [String]) {
-        try await Task.detached(priority: .userInitiated) {
+    private func analyzeImageWithVision(cgImage: CGImage) async -> ([String], [String]) {
+        await Task.detached(priority: .userInitiated) {
             let classifyRequest = VNClassifyImageRequest()
             let textRequest = VNRecognizeTextRequest()
             textRequest.recognitionLevel = .fast
 
+            #if targetEnvironment(simulator)
+            classifyRequest.usesCPUOnly = true
+            textRequest.usesCPUOnly = true
+            #endif
+
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            try handler.perform([classifyRequest, textRequest])
+            do {
+                try handler.perform([classifyRequest, textRequest])
+            } catch {
+                // Simulator or restricted environments can fail to create an Espresso context;
+                // fall back gracefully using the Unsplash caption hint.
+                return ([], [])
+            }
 
             let labels = (classifyRequest.results ?? [])
                 .filter { $0.confidence >= 0.25 }
@@ -418,18 +480,22 @@ final class OnDeviceImageQuestionGenerator {
             let hintStr = (captionHint?.isEmpty == false) ? captionHint! : "none"
 
             let prompt = """
-            You are a speech coach running a picture-description exercise.
             An image was analyzed on-device with these details:
             - Visual elements: \(labelsStr)
             - Visible text: \(textStr)
             - Caption hint: \(hintStr)
 
-            Ask the user ONE clear, engaging open-ended question about this picture so they can speak for 15-30 seconds describing it.
-            Return only the question.
+            Generate one fresh, engaging open-ended question about this picture so the user can speak for 15–30 seconds describing it.
             """
 
             do {
-                let session = LanguageModelSession()
+                let session = LanguageModelSession(
+                    instructions: """
+                    You are a supportive speech-therapy coach running a picture-description exercise.
+                    Ask ONE clear, engaging open-ended question based on the provided image details.
+                    Return only the question text with no quotes, numbering, or preamble.
+                    """
+                )
                 let response = try await session.respond(to: prompt, options: GenerationOptions(temperature: 0.9))
                 let trimmed = response.content
                     .trimmingCharacters(in: .whitespacesAndNewlines)
