@@ -701,5 +701,50 @@ public final class AppState {
         }
         return try await task.value
     }
+
+    public var prefetchedFluencyLapWords: [String]? = nil
+    private var fluencyLapPrefetchTask: Task<[String], Error>? = nil
+
+    @MainActor
+    public func prefetchFluencyLapWords(force: Bool = false) {
+        if !force {
+            if prefetchedFluencyLapWords != nil || fluencyLapPrefetchTask != nil {
+                return
+            }
+        }
+        fluencyLapPrefetchTask?.cancel()
+        if force {
+            prefetchedFluencyLapWords = nil
+        }
+
+        let task = Task<[String], Error> {
+            let words = try await ProlongedSpeechAPIService.fetchRandomWords(count: 30)
+            await MainActor.run {
+                self.prefetchedFluencyLapWords = words
+                self.fluencyLapPrefetchTask = nil
+            }
+            return words
+        }
+        fluencyLapPrefetchTask = task
+    }
+
+    @MainActor
+    public func getOrFetchFluencyLapWords() async throws -> [String] {
+        if let cached = prefetchedFluencyLapWords, !cached.isEmpty {
+            prefetchedFluencyLapWords = nil
+            prefetchFluencyLapWords(force: true)
+            return cached
+        }
+        if fluencyLapPrefetchTask == nil {
+            prefetchFluencyLapWords(force: true)
+        }
+        guard let task = fluencyLapPrefetchTask else {
+            return try await ProlongedSpeechAPIService.fetchRandomWords(count: 30)
+        }
+        let words = try await task.value
+        prefetchedFluencyLapWords = nil
+        prefetchFluencyLapWords(force: true)
+        return words
+    }
 }
 

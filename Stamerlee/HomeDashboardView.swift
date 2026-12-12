@@ -177,6 +177,7 @@ public struct HomeDashboardView: View {
             state.prefetchUnlockedProlongedLevels()
             state.prefetchNarrationQuestion()
             state.prefetchPictureDescription()
+            state.prefetchFluencyLapWords()
         }
         .alert(lockedAlertTitle, isPresented: $showLockedAlert) {
             Button("OK", role: .cancel) {}

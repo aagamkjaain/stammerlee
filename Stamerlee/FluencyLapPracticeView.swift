@@ -5,39 +5,9 @@ public struct FluencyLapPracticeView: View {
     @State private var showAnalysis: Bool = false
     @State private var scoredWords: Int = 40
     @State private var spokenWordsCount: Int = 0
-
-    private let words = [
-        "Water",
-        "Sweet",
-        "Today",
-        "People",
-        "Together",
-        "Please",
-        "Morning",
-        "Family",
-        "Coffee",
-        "Window",
-        "Garden",
-        "Breathe",
-        "Quiet",
-        "Gentle",
-        "River",
-        "Courage",
-        "Practice",
-        "Balance",
-        "Freedom",
-        "Journey",
-        "Progress",
-        "Summer",
-        "Bright",
-        "Music",
-        "Simple",
-        "Smile",
-        "Yellow",
-        "Friend",
-        "Silver",
-        "Nature"
-    ]
+    @State private var fetchedWords: [String] = []
+    @State private var isLoading: Bool = true
+    @State private var errorMessage: String?
 
     public init(state: AppState) {
         self.state = state
@@ -63,9 +33,13 @@ public struct FluencyLapPracticeView: View {
                         }
                     )
                 }
+            } else if isLoading && fetchedWords.isEmpty {
+                loadingView
+            } else if let errorMessage, fetchedWords.isEmpty {
+                errorView(message: errorMessage)
             } else {
                 SpeakPracticeScreen(
-                    prompts: words,
+                    prompts: fetchedWords,
                     showBackgroundImages: true,
                     timerDurationSeconds: 60,
                     showProgressCounter: false,
@@ -89,6 +63,98 @@ public struct FluencyLapPracticeView: View {
                 )
             }
         }
+        .task {
+            await loadWords()
+        }
+    }
+
+    private var loadingView: some View {
+        ZStack(alignment: .top) {
+            StamerleeTheme.backgroundDark.ignoresSafeArea()
+            BackgroundImagesDecorationView()
+
+            VStack(spacing: 0) {
+                HStack {
+                    BackNavButton {
+                        state.navigate(to: .homeDashboard, forward: false)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+
+                Spacer()
+
+                VStack(spacing: 16) {
+                    ProgressView()
+                        .scaleEffect(1.2)
+                        .tint(.white)
+                    Text("Fetching random words...")
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+
+                Spacer()
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func errorView(message: String) -> some View {
+        ZStack(alignment: .top) {
+            StamerleeTheme.backgroundDark.ignoresSafeArea()
+            BackgroundImagesDecorationView()
+
+            VStack(spacing: 0) {
+                HStack {
+                    BackNavButton {
+                        state.navigate(to: .homeDashboard, forward: false)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+
+                Spacer()
+
+                VStack(spacing: 16) {
+                    Text(message)
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+
+                    PrimaryActionButton(title: "Try Again") {
+                        Task { await loadWords() }
+                    }
+                    .padding(.horizontal, 48)
+                }
+
+                Spacer()
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    @MainActor
+    private func loadWords() async {
+        if let cached = state.prefetchedFluencyLapWords, !cached.isEmpty {
+            fetchedWords = cached
+            errorMessage = nil
+            isLoading = false
+            state.prefetchedFluencyLapWords = nil
+            state.prefetchFluencyLapWords(force: true)
+            return
+        }
+        isLoading = true
+        errorMessage = nil
+        do {
+            fetchedWords = try await state.getOrFetchFluencyLapWords()
+        } catch {
+            fetchedWords = []
+            errorMessage = "Could not load random words right now. Please check your internet connection and try again."
+        }
+        isLoading = false
     }
 }
 

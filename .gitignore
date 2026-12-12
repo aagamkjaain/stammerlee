@@ -4,3 +4,6 @@ xcuserdata/
 
 # macOS
 .DS_Store
+
+# Environment secrets
+.env
