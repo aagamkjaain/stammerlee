@@ -581,10 +581,16 @@ public struct BeatBuddyBPMView: View {
     }
 
     private func startSession() {
-        state.beatBuddySoundCategory = BeatBuddySoundCategory.randomized.rawValue
-        let wordsList = BeatBuddySoundCategory.randomized.words
-        state.beatBuddyPracticeWords = wordsList
-        state.beatBuddySelectedWords = Set(wordsList)
+        if !state.detectedStutterWords.isEmpty {
+            state.beatBuddySoundCategory = "Stuttered Words"
+            state.beatBuddyPracticeWords = state.detectedStutterWords
+            state.beatBuddySelectedWords = Set(state.detectedStutterWords)
+        } else {
+            state.beatBuddySoundCategory = BeatBuddySoundCategory.randomized.rawValue
+            let wordsList = BeatBuddySoundCategory.randomized.words
+            state.beatBuddyPracticeWords = wordsList
+            state.beatBuddySelectedWords = Set(wordsList)
+        }
         if let onStartPractice {
             onStartPractice()
         } else {
@@ -649,6 +655,9 @@ public struct BeatBuddyPracticeView: View {
     }
 
     private var words: [String] {
+        if !state.detectedStutterWords.isEmpty {
+            return state.detectedStutterWords
+        }
         let base: [String]
         if !state.beatBuddyPracticeWords.isEmpty {
             base = state.beatBuddyPracticeWords
@@ -657,7 +666,7 @@ public struct BeatBuddyPracticeView: View {
         } else {
             base = BeatBuddySoundCategory.randomized.words
         }
-        // Only show words that break into at least 2 syllables
+        // Only show words that break into at least 2 syllables for default presets
         let filtered = base.filter { SyllableHelper.split($0).count >= 2 }
         return filtered.isEmpty ? base : filtered
     }

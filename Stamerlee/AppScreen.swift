@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 import Observation
 import UserNotifications
+import AVFoundation
 
 public enum AvatarHeroSlot: String, Hashable {
     case home
@@ -415,6 +416,7 @@ public final class AppState {
     }
     public var beatBuddySelectedWords: Set<String> = ["Water", "University"]
     public var beatBuddyPracticeWords: [String] = []
+    public var detectedStutterWords: [String] = []
     public var beatBuddySoundCategory: String = "Randomized"
     public var beatBuddyWordCount: Int = 10
     public var beatBuddyUsesCustomWordCount: Bool = false
@@ -745,6 +747,273 @@ public final class AppState {
         prefetchedFluencyLapWords = nil
         prefetchFluencyLapWords(force: true)
         return words
+    }
+
+    @MainActor
+    @discardableResult
+    public func recordDetectedStutterWords(from result: StutterAnalysisResult) -> [String] {
+        var newlyExtracted: [String] = []
+        var seen = Set<String>(detectedStutterWords.map { $0.lowercased() })
+
+        for event in result.events {
+            let rawCandidates: [String]
+            if !event.words.isEmpty {
+                rawCandidates = event.words.map(\.word)
+            } else if let nextWord = event.nearestWords?.next?.word {
+                rawCandidates = [nextWord]
+            } else if let prevWord = event.nearestWords?.prev?.word {
+                rawCandidates = [prevWord]
+            } else {
+                rawCandidates = []
+            }
+
+            for raw in rawCandidates {
+                let cleaned = raw
+                    .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+                guard !cleaned.isEmpty else { continue }
+                let formatted = cleaned.prefix(1).uppercased() + cleaned.dropFirst().lowercased()
+                let key = formatted.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    detectedStutterWords.append(formatted)
+                    newlyExtracted.append(formatted)
+                }
+            }
+        }
+
+        if !detectedStutterWords.isEmpty {
+            beatBuddyPracticeWords = detectedStutterWords
+            beatBuddySelectedWords = Set(detectedStutterWords)
+        }
+        return newlyExtracted
+    }
+}
+
+// MARK: - Stutter Detection Client (from dataset/ios/StutterDetectorClient.swift)
+public struct StutterAnalysisResult: Codable, Sendable {
+    public let file: String
+    public let durationSec: Double
+    public let summary: StutterSummary
+    public let events: [StutterEvent]
+    public let transcript: [TranscriptWord]
+
+    enum CodingKeys: String, CodingKey {
+        case file
+        case durationSec = "duration_sec"
+        case summary
+        case events
+        case transcript
+    }
+}
+
+public struct StutterSummary: Codable, Sendable {
+    public let stutterEvents: Int
+    public let stutterRatePerMin: Double
+    public let byType: [String: Int]
+
+    enum CodingKeys: String, CodingKey {
+        case stutterEvents = "stutter_events"
+        case stutterRatePerMin = "stutter_rate_per_min"
+        case byType = "by_type"
+    }
+}
+
+public struct StutterEvent: Codable, Identifiable, Sendable {
+    public var id: String { "\(type)-\(startSec)-\(endSec)" }
+    public let type: String
+    public let startSec: Double
+    public let endSec: Double
+    public let confidence: Double
+    public let words: [TranscriptWord]
+    public let nearestWords: NearestWords?
+    public let note: String?
+    public let source: String?
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case startSec = "start_sec"
+        case endSec = "end_sec"
+        case confidence
+        case words
+        case nearestWords = "nearest_words"
+        case note
+        case source
+    }
+}
+
+public struct NearestWords: Codable, Sendable {
+    public let prev: TranscriptWord?
+    public let next: TranscriptWord?
+}
+
+public struct TranscriptWord: Codable, Identifiable, Sendable {
+    public var id: String { "\(word)-\(start)-\(end)" }
+    public let word: String
+    public let start: Double
+    public let end: Double
+}
+
+public enum StutterDetectorError: LocalizedError {
+    case invalidResponse
+    case serverError(statusCode: Int, message: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidResponse:
+            return "Invalid response from stutter detection server."
+        case let .serverError(statusCode, message):
+            return "Server returned HTTP \(statusCode): \(message)"
+        }
+    }
+}
+
+public final class StutterDetectorClient: @unchecked Sendable {
+    public static var defaultBaseURL: URL {
+        if let envURL = ProcessInfo.processInfo.environment["STUTTER_API_URL"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           let url = URL(string: envURL), !envURL.isEmpty {
+            return url
+        }
+        if let bundledEnvURL = Bundle.main.url(forResource: ".env", withExtension: nil),
+           let urlString = parseEnvValue("STUTTER_API_URL", from: bundledEnvURL),
+           let url = URL(string: urlString) {
+            return url
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        let localEnvURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent(".env")
+        if let urlString = parseEnvValue("STUTTER_API_URL", from: localEnvURL),
+           let url = URL(string: urlString) {
+            return url
+        }
+        #endif
+        return URL(string: "http://127.0.0.1:8000")!
+    }
+
+    private static func parseEnvValue(_ key: String, from fileURL: URL) -> String? {
+        guard let contents = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        for line in contents.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+            let parts = trimmed.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let name = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard name == key else { continue }
+            let value = parts[1]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            if !value.isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private let baseURL: URL
+    private let session: URLSession
+
+    public init(baseURL: URL = StutterDetectorClient.defaultBaseURL, session: URLSession = .shared) {
+        self.baseURL = baseURL
+        self.session = session
+    }
+
+    public func analyzeAudio(fileURL: URL) async throws -> StutterAnalysisResult {
+        let endpoint = baseURL.appendingPathComponent("analyze")
+        let boundary = "Boundary-\(UUID().uuidString)"
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 120
+
+        let audioData = try Data(contentsOf: fileURL)
+        let filename = fileURL.lastPathComponent.isEmpty ? "recording.m4a" : fileURL.lastPathComponent
+        let mimeType = Self.mimeType(for: fileURL.pathExtension)
+
+        var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
+        body.append(audioData)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        request.httpBody = body
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw StutterDetectorError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = String(data: data, encoding: .utf8) ?? "Unknown server error"
+            throw StutterDetectorError.serverError(statusCode: http.statusCode, message: msg)
+        }
+
+        return try JSONDecoder().decode(StutterAnalysisResult.self, from: data)
+    }
+
+    private static func mimeType(for ext: String) -> String {
+        switch ext.lowercased() {
+        case "wav": return "audio/wav"
+        case "mp3": return "audio/mpeg"
+        case "ogg": return "audio/ogg"
+        case "opus": return "audio/opus"
+        case "aac": return "audio/aac"
+        case "flac": return "audio/flac"
+        default: return "audio/mp4"
+        }
+    }
+}
+
+// MARK: - Shared Audio Recorder for Speech Analysis
+@MainActor
+public final class SpeechAudioRecorder {
+    private var recorder: AVAudioRecorder?
+    private var currentURL: URL?
+
+    public init() {}
+
+    public func startRecording() async throws -> URL {
+        let granted = await AVAudioApplication.requestRecordPermission()
+        guard granted else {
+            throw NSError(
+                domain: "SpeechAudioRecorder",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Microphone permission is required to analyze your speech."]
+            )
+        }
+
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+        try session.setActive(true)
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stamerlee-\(UUID().uuidString).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 16000,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+        ]
+        let audioRecorder = try AVAudioRecorder(url: url, settings: settings)
+        audioRecorder.record()
+        recorder = audioRecorder
+        currentURL = url
+        return url
+    }
+
+    public func stopRecording() -> URL? {
+        recorder?.stop()
+        recorder = nil
+        return currentURL
+    }
+
+    public func cancelRecording() {
+        recorder?.stop()
+        recorder = nil
+        if let url = currentURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+        currentURL = nil
     }
 }
 

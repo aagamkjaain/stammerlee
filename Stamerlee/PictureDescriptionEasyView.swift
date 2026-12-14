@@ -12,6 +12,11 @@ public struct PictureDescriptionEasyView: View {
     @Bindable public var state: AppState
     @State private var isAnalysisVisible = false
     @State private var isListening = false
+    @State private var isAnalyzingSpeech = false
+    @State private var recordedAudioURL: URL?
+    @State private var detectedWordsInSession: [String] = []
+    @State private var speechAnalysisSubtitle: String?
+    @State private var audioRecorder = SpeechAudioRecorder()
     @State private var payload: PictureDescriptionPromptPayload?
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -38,6 +43,9 @@ public struct PictureDescriptionEasyView: View {
         }
         .onAppear {
             state.attemptPictureDescription()
+        }
+        .onDisappear {
+            audioRecorder.cancelRecording()
         }
         .task {
             await loadPictureAndQuestion()
@@ -91,20 +99,31 @@ public struct PictureDescriptionEasyView: View {
             Spacer(minLength: 12)
 
             PulsingMicrophoneButton(isListening: $isListening) {
-                isListening.toggle()
+                toggleRecording()
             }
             .frame(maxWidth: .infinity)
             .padding(.bottom, 22)
 
-            PrimaryActionButton(title: "Finish") {
-                completeCurrentDifficulty()
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    isAnalysisVisible = true
+            if isAnalyzingSpeech {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .tint(.white)
+                    Text("Analyzing your speech...")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
                 }
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 24)
+            } else {
+                PrimaryActionButton(title: "Finish") {
+                    Task { await finishAndAnalyze() }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 24)
             }
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
         }
     }
 
@@ -123,11 +142,64 @@ public struct PictureDescriptionEasyView: View {
         ExerciseAnalysisSkeletonView(
             scoreText: scoreText,
             maxScoreText: "/ 10",
-            subtitle: "Great job completing your picture description session!",
+            subtitle: speechAnalysisSubtitle ?? "Great job completing your picture description session!",
             onDone: {
                 state.navigate(to: .homeDashboard)
             }
         )
+    }
+
+    private func toggleRecording() {
+        if isListening {
+            if let url = audioRecorder.stopRecording() {
+                recordedAudioURL = url
+            }
+            isListening = false
+        } else {
+            Task { @MainActor in
+                do {
+                    recordedAudioURL = try await audioRecorder.startRecording()
+                    isListening = true
+                } catch {
+                    isListening = false
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func finishAndAnalyze() async {
+        if isListening {
+            if let url = audioRecorder.stopRecording() {
+                recordedAudioURL = url
+            }
+            isListening = false
+        }
+
+        if let url = recordedAudioURL {
+            isAnalyzingSpeech = true
+            do {
+                let result = try await StutterDetectorClient().analyzeAudio(fileURL: url)
+                let newWords = state.recordDetectedStutterWords(from: result)
+                detectedWordsInSession = newWords
+                if !newWords.isEmpty {
+                    speechAnalysisSubtitle = "Added to BeatBuddy: \(newWords.joined(separator: ", "))"
+                } else {
+                    speechAnalysisSubtitle = "No stutters detected (\(result.summary.stutterEvents) events). Great fluency!"
+                }
+            } catch {
+                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to sync words to BeatBuddy.)"
+            }
+            try? FileManager.default.removeItem(at: url)
+            recordedAudioURL = nil
+            isAnalyzingSpeech = false
+        }
+
+        completeCurrentDifficulty()
+        withAnimation(.easeInOut(duration: 0.25)) {
+            isAnalysisVisible = true
+        }
     }
 
     @ViewBuilder
