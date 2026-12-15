@@ -1,0 +1,98 @@
+"""FastAPI REST API for iOS and mobile clients to analyze audio for stuttering."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+import tempfile
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+import uvicorn
+
+from detect import load_pipeline_resources, run_detection_pipeline
+from src.config import load_config
+
+DEFAULT_MODEL_PATH = os.getenv("STUTTER_MODEL_PATH", "checkpoints/best.pt")
+DEFAULT_CONFIG_PATH = os.getenv("STUTTER_CONFIG_PATH", "config.yaml")
+ALLOWED_EXTENSIONS = {".wav", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".flac"}
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Preload classifier, thresholds, and ASR backend once at startup."""
+    if os.getenv("STUTTER_SKIP_PRELOAD", "0") != "1":
+        load_pipeline_resources(DEFAULT_MODEL_PATH, DEFAULT_CONFIG_PATH)
+    yield
+
+
+app = FastAPI(
+    title="Speech Stutter Detection API",
+    version="1.0.0",
+    description="Upload voice recordings (.m4a, .wav, .mp3, .ogg, .opus) to detect stutter timestamps, types, and affected words.",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    """Health check endpoint."""
+    return {"status": "ok", "model_path": DEFAULT_MODEL_PATH}
+
+
+@app.post("/analyze")
+async def analyze_audio(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Analyze an uploaded audio sample and return stutter timestamps, types, and words."""
+    filename = Path(file.filename or "recording.m4a").name
+    suffix = Path(filename).suffix.lower() or ".m4a"
+    if suffix not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported audio format '{suffix}'. Supported: {sorted(ALLOWED_EXTENSIONS)}",
+        )
+
+    payload_bytes = await file.read()
+    if not payload_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(payload_bytes)
+            tmp_path = Path(tmp.name)
+
+        cfg = load_config(DEFAULT_CONFIG_PATH)
+        resources = load_pipeline_resources(DEFAULT_MODEL_PATH, DEFAULT_CONFIG_PATH)
+        result, _, _ = run_detection_pipeline(
+            audio_path=tmp_path,
+            model_path=DEFAULT_MODEL_PATH,
+            cfg=cfg,
+            resources=resources,
+        )
+        result["file"] = filename
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Audio analysis failed: {exc}") from exc
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    uvicorn.run(
+        "api:app",
+        host=os.getenv("HOST", "0.0.0.0"),
+        port=int(os.getenv("PORT", "8000")),
+    )

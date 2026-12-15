@@ -1,0 +1,87 @@
+# Default configuration for Stutter Detection & Word-Level Alignment
+
+classes:
+  - Block
+  - Prolongation
+  - SoundRep
+  - WordRep
+  - Interjection
+
+quality_drop_tags:
+  - Unintelligible
+  - NoSpeech
+  - Music
+  - PoorAudioQuality
+
+data:
+  raw_dir: data/raw
+  clips_dir: archive/clips/stuttering-clips/clips
+  manifests_dir: data/manifests
+  sep28k_labels_csv: data/raw/SEP-28k_labels.csv
+  sep28k_episodes_csv: data/raw/SEP-28k_episodes.csv
+  sample_rate: 16000
+  clip_duration_sec: 3.0
+  vote_threshold: 2
+  split_by: Show  # "Show" (recommended, zero show leakage) or "EpId"
+  val_ratio: 0.15
+  test_ratio: 0.15
+  seed: 42
+
+model:
+  encoder_name: facebook/wav2vec2-base  # or microsoft/wavlm-base-plus
+  freeze_feature_extractor: true
+  dropout: 0.2
+  hidden_dim: 256
+
+training:
+  output_dir: checkpoints
+  batch_size: 16
+  grad_accum_steps: 2
+  num_epochs: 20
+  learning_rate: 3.0e-5
+  head_learning_rate: 3.0e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  early_stopping_patience: 20
+  mixed_precision: true
+  num_workers: 4
+  max_pos_weight: 20.0
+  augmentation:
+    enabled: true
+    noise_prob: 0.5
+    noise_snr_db_min: 15.0
+    noise_snr_db_max: 30.0
+    gain_prob: 0.5
+    gain_db_min: -6.0
+    gain_db_max: 6.0
+    speed_prob: 0.3
+    speed_min: 0.95
+    speed_max: 1.05
+    spec_augment_prob: 0.5
+    time_mask_max_frames: 15
+
+evaluation:
+  thresholds_path: checkpoints/thresholds.json
+  default_threshold: 0.5
+
+inference:
+  window_sec: 3.0
+  hop_sec: 0.75
+  frame_resolution_sec: 0.1
+  aggregation: mean  # "mean" or "max"
+  median_filter_frames: 3
+  min_event_duration_sec: 0.2
+  merge_gap_sec: 0.15
+  use_vad: true
+  vad_threshold: 0.5
+  asr:
+    backend: faster-whisper  # "faster-whisper", "whisperx", or "wav2vec2-ctc"
+    model_size: base
+    language: en
+    initial_prompt: "Um, I I I was, uh, going to the the store, and I— I couldn't say it."
+    device: auto
+    compute_type: auto
+  alignment:
+    min_iou_or_overlap: 0.15
+    detect_transcript_repetitions: true
+    repetition_confidence: 0.75

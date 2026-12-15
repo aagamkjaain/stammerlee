@@ -1,0 +1,60 @@
+{
+  "macro_f1": 0.5238,
+  "per_class": {
+    "Block": {
+      "threshold": 0.56,
+      "precision": 0.25,
+      "recall": 0.4066,
+      "f1": 0.3096,
+      "auroc": 0.7541,
+      "tp": 172,
+      "fp": 516,
+      "fn": 251,
+      "tn": 3472
+    },
+    "Prolongation": {
+      "threshold": 0.64,
+      "precision": 0.4401,
+      "recall": 0.5434,
+      "f1": 0.4863,
+      "auroc": 0.8685,
+      "tp": 213,
+      "fp": 271,
+      "fn": 179,
+      "tn": 3748
+    },
+    "SoundRep": {
+      "threshold": 0.7,
+      "precision": 0.4505,
+      "recall": 0.5282,
+      "f1": 0.4862,
+      "auroc": 0.8965,
+      "tp": 150,
+      "fp": 183,
+      "fn": 134,
+      "tn": 3944
+    },
+    "WordRep": {
+      "threshold": 0.41,
+      "precision": 0.5822,
+      "recall": 0.4771,
+      "f1": 0.5244,
+      "auroc": 0.8513,
+      "tp": 177,
+      "fp": 127,
+      "fn": 194,
+      "tn": 3913
+    },
+    "Interjection": {
+      "threshold": 0.69,
+      "precision": 0.7949,
+      "recall": 0.8311,
+      "f1": 0.8126,
+      "auroc": 0.9454,
+      "tp": 930,
+      "fp": 240,
+      "fn": 189,
+      "tn": 3052
+    }
+  }
+}

@@ -169,12 +169,46 @@ enum ProlongedSpeechAPIService {
     static func fetchPrompts(for difficulty: String) async throws -> [String] {
         switch difficulty {
         case "Paragraphs", "Hard":
-            return try await fetchRandomSentences(count: 5, preferLonger: true)
+            let sentences = try await fetchRandomSentences(count: 5, preferLonger: true)
+            return sentences.map { stretchVowels(in: $0, repeatCount: 2) }
         case "Sentences", "Medium":
-            return try await fetchRandomSentences(count: 6, preferLonger: false)
+            let sentences = try await fetchRandomSentences(count: 6, preferLonger: false)
+            return sentences.map { stretchVowels(in: $0, repeatCount: 2) }
         default:
-            return try await fetchRandomWords(count: 8)
+            let words = try await fetchRandomWords(count: 8)
+            return words.map { stretchVowels(in: $0, repeatCount: 3) }
         }
+    }
+
+    /// Stretches vowels in each word (e.g. "Name" -> "Naaameee") to cue prolonged speech.
+    private static func stretchVowels(in text: String, repeatCount: Int) -> String {
+        let vowels: Set<Character> = ["a", "e", "i", "o", "u", "A", "E", "I", "O", "U"]
+        var result = ""
+        result.reserveCapacity(text.count * 2)
+
+        let chars = Array(text)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if vowels.contains(ch) {
+                // Consume any consecutive identical vowel so "ee" becomes "eee" rather than "eeeeee".
+                var runEnd = i + 1
+                while runEnd < chars.count, chars[runEnd].lowercased() == ch.lowercased() {
+                    runEnd += 1
+                }
+                let runLength = runEnd - i
+                let targetLength = max(runLength, repeatCount)
+                result.append(ch)
+                for _ in 1..<targetLength {
+                    result.append(ch.lowercased())
+                }
+                i = runEnd
+            } else {
+                result.append(ch)
+                i += 1
+            }
+        }
+        return result
     }
 
     static func fetchRandomWords(count: Int) async throws -> [String] {
