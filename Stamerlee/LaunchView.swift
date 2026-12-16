@@ -41,7 +41,7 @@ public struct LaunchView: View {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.8))
                 if state.currentScreen == .launch {
-                    state.navigate(to: .welcome)
+                    state.navigate(to: state.isAuthenticated ? .homeDashboard : .welcome)
                 }
             }
         }

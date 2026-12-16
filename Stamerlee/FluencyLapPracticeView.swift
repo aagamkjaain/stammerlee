@@ -170,6 +170,7 @@ public struct SpeakPracticeScreen: View {
     let showMicrophonePrompt: Bool
     let loopPrompts: Bool
     let onWordsCompletedCount: ((Int) -> Void)?
+    let onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))?
 
     @State private var currentWordIndex = 0
     @State private var isListening = false
@@ -178,6 +179,10 @@ public struct SpeakPracticeScreen: View {
     @State private var timeRemaining = 60
     @State private var sessionTimerTask: Task<Void, Never>?
     @State private var wordsCompleted = 0
+    @State private var audioRecorder = SpeechAudioRecorder()
+    @State private var recordingStartTask: Task<Void, Never>?
+    @State private var alignmentFeedback: String?
+    @State private var isCheckingAlignment = false
 
     public init(
         prompts: [String],
@@ -190,7 +195,8 @@ public struct SpeakPracticeScreen: View {
         loopPrompts: Bool = false,
         onBack: @escaping () -> Void,
         onFinish: @escaping () -> Void,
-        onWordsCompletedCount: ((Int) -> Void)? = nil
+        onWordsCompletedCount: ((Int) -> Void)? = nil,
+        onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))? = nil
     ) {
         self.prompts = prompts
         self.instruction = instruction
@@ -203,6 +209,7 @@ public struct SpeakPracticeScreen: View {
         self.onBack = onBack
         self.onFinish = onFinish
         self.onWordsCompletedCount = onWordsCompletedCount
+        self.onPromptRecorded = onPromptRecorded
     }
 
     private var promptCount: Int {
@@ -250,6 +257,28 @@ public struct SpeakPracticeScreen: View {
                         .padding(.top, 22)
                 }
 
+                if isCheckingAlignment {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .scaleEffect(0.85)
+                            .tint(.white)
+                        Text("Checking vowel stretch...")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(.top, 12)
+                } else if let alignmentFeedback {
+                    Text(alignmentFeedback)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.14))
+                        .clipShape(Capsule())
+                        .padding(.top, 12)
+                }
+
                 Spacer(minLength: 16)
 
                 microphoneControl
@@ -291,6 +320,8 @@ public struct SpeakPracticeScreen: View {
         .onDisappear {
             advanceTask?.cancel()
             sessionTimerTask?.cancel()
+            recordingStartTask?.cancel()
+            audioRecorder.cancelRecording()
         }
     }
 
@@ -355,13 +386,9 @@ public struct SpeakPracticeScreen: View {
 
     private func toggleListening() {
         if isListening {
-            // Person hits mic again: stop recording & advance to next word immediately
+            // Person hits mic again: stop recording & evaluate or advance
             advanceTask?.cancel()
-            withAnimation(.easeInOut(duration: 0.25)) {
-                pulse = false
-                isListening = false
-                advanceWord()
-            }
+            stopListeningAndAdvance()
         } else {
             startListening()
         }
@@ -371,19 +398,74 @@ public struct SpeakPracticeScreen: View {
         guard !isListening else { return }
 
         advanceTask?.cancel()
+        recordingStartTask?.cancel()
+        alignmentFeedback = nil
+
         withAnimation(.easeInOut(duration: 0.22)) {
             isListening = true
             pulse = true
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
-        advanceTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
+        if onPromptRecorded != nil {
+            recordingStartTask = Task { @MainActor in
+                do {
+                    _ = try await audioRecorder.startRecording()
+                    guard !Task.isCancelled, isListening else { return }
+                    advanceTask = Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(8))
+                        guard !Task.isCancelled else { return }
+                        stopListeningAndAdvance()
+                    }
+                } catch {
+                    pulse = false
+                    isListening = false
+                    alignmentFeedback = error.localizedDescription
+                }
+            }
+        } else {
+            advanceTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                stopListeningAndAdvance()
+            }
+        }
+    }
 
+    @MainActor
+    private func stopListeningAndAdvance() {
+        let indexSnapshot = currentWordIndex
+        let promptSnapshot = currentPrompt
+        let pendingStart = recordingStartTask
+        recordingStartTask = nil
+
+        withAnimation(.easeInOut(duration: 0.25)) {
+            pulse = false
+            isListening = false
+        }
+
+        if let onPromptRecorded {
+            Task { @MainActor in
+                await pendingStart?.value
+                if let recordedURL = audioRecorder.stopRecording() {
+                    isCheckingAlignment = true
+                    let outcome = await onPromptRecorded(indexSnapshot, promptSnapshot, recordedURL)
+                    try? FileManager.default.removeItem(at: recordedURL)
+                    isCheckingAlignment = false
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        alignmentFeedback = outcome.feedback
+                        if outcome.passed {
+                            advanceWord()
+                        }
+                    }
+                } else {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        advanceWord()
+                    }
+                }
+            }
+        } else {
             withAnimation(.easeInOut(duration: 0.25)) {
-                pulse = false
-                isListening = false
                 advanceWord()
             }
         }

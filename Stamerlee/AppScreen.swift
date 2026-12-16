@@ -319,10 +319,10 @@ public final class AppState {
         (currentScreen == .homeDashboard && previousScreen == .profile)
     }
     
-    // Auth State (read-only outside AppState; mutate via signIn/logout/deleteAccount)
-    public private(set) var userEmail: String = ""
-    public private(set) var isAuthenticated: Bool = false
-    public private(set) var authMethod: String? = nil
+    // Auth State (default test user signed in; deleting account resets to onboarding)
+    public private(set) var userEmail: String = "testuser@stamerlee.app"
+    public private(set) var isAuthenticated: Bool = true
+    public private(set) var authMethod: String? = "Test User"
     
     // Dashboard & Tab State
     public var selectedTab: AppTab = .home
@@ -333,8 +333,8 @@ public final class AppState {
     public var fluencyLapPersonalBest: Int = 56
     public var dailyPracticeMinutes: Int = 10
     public var currentStreakDays: Int = 3
-    public var profileName: String = "Tanvi Nema"
-    public var userName: String = ""
+    public var profileName: String = "Test User"
+    public var userName: String = "Test User"
     /// Drives the glass sign-in overlay that pops up over Onboarding 2.
     public var isSigningIn: Bool = false
     public var profileAvatarStyle: Int = 0
@@ -347,6 +347,8 @@ public final class AppState {
     public var hasReceivedProlongedEasyScore: Bool = false
     public var prolongedEasyScore: Double? = nil
     public var prolongedSpeechScores: [String: Double] = [:]
+    public var lastProlongedScore: Double? = nil
+    public var lastProlongedFeedback: String? = nil
     public var hasSeenProlongedSpeechIntro: Bool = false
     public var hasSeenPictureDescriptionIntro: Bool = false
     public var hasCompletedPictureDescription: Bool = false
@@ -451,8 +453,15 @@ public final class AppState {
         authMethod = nil
         profileAvatarData = nil
         profileName = "New User"
+        userName = ""
         currentStreakDays = 0
         practiceAudioSeconds = 0
+        hasCompletedFluencyLapIntro = false
+        hasSeenProlongedSpeechIntro = false
+        hasSeenPictureDescriptionIntro = false
+        hasSeenDialSceneIntro = false
+        hasSeenNarrationIntro = false
+        hasSeenBeatBuddyIntro = false
         completedProlongedDifficulties.removeAll()
         hasCompletedPictureDescription = false
         hasAttemptedPictureDescription = false
@@ -471,7 +480,7 @@ public final class AppState {
         fluencyLapPersonalBest = 56
         reminderEnabled = false
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
-        navigate(to: .login, forward: false)
+        navigate(to: .welcome, forward: false)
     }
     
     public init() {}
@@ -547,8 +556,8 @@ public final class AppState {
     private var narrationPrefetchTask: Task<String, Error>? = nil
     private var narrationPrefetchDifficulty: String? = nil
 
-    public var prefetchedProlongedPrompts: [String: [String]] = [:]
-    private var prolongedPrefetchTasks: [String: Task<[String], Error>] = [:]
+    public var prefetchedProlongedPrompts: [String: [ProlongedSpeechPrompt]] = [:]
+    private var prolongedPrefetchTasks: [String: Task<[ProlongedSpeechPrompt], Error>] = [:]
 
     @MainActor
     public func prefetchNarrationQuestion(force: Bool = false) {
@@ -616,8 +625,8 @@ public final class AppState {
             prefetchedProlongedPrompts[difficulty] = nil
         }
 
-        let task = Task<[String], Error> {
-            let prompts = try await ProlongedSpeechAPIService.fetchPrompts(for: difficulty)
+        let task = Task<[ProlongedSpeechPrompt], Error> {
+            let prompts = try await ProlongedSpeechAPIService.fetchPromptItems(for: difficulty)
             await MainActor.run {
                 self.prefetchedProlongedPrompts[difficulty] = prompts
                 self.prolongedPrefetchTasks[difficulty] = nil
@@ -628,7 +637,7 @@ public final class AppState {
     }
 
     @MainActor
-    public func getOrFetchProlongedPrompts(for difficulty: String) async throws -> [String] {
+    public func getOrFetchProlongedPrompts(for difficulty: String) async throws -> [ProlongedSpeechPrompt] {
         if let cached = prefetchedProlongedPrompts[difficulty], !cached.isEmpty {
             prefetchedProlongedPrompts[difficulty] = nil
             prefetchProlongedPrompts(for: difficulty, force: true)
@@ -638,7 +647,7 @@ public final class AppState {
             prefetchProlongedPrompts(for: difficulty, force: true)
         }
         guard let task = prolongedPrefetchTasks[difficulty] else {
-            return try await ProlongedSpeechAPIService.fetchPrompts(for: difficulty)
+            return try await ProlongedSpeechAPIService.fetchPromptItems(for: difficulty)
         }
         let prompts = try await task.value
         prefetchedProlongedPrompts[difficulty] = nil
@@ -853,6 +862,28 @@ public struct TranscriptWord: Codable, Identifiable, Sendable {
     public let end: Double
 }
 
+public struct ProlongedAlignmentResult: Codable, Sendable {
+    public let targetText: String
+    public let wordCount: Int
+    public let totalWordMs: Double
+    public let maxVowelMs: Double
+    public let avgVowelMs: Double
+    public let isProlonged: Bool
+    public let score: Double
+    public let feedback: String
+
+    enum CodingKeys: String, CodingKey {
+        case targetText = "target_text"
+        case wordCount = "word_count"
+        case totalWordMs = "total_word_ms"
+        case maxVowelMs = "max_vowel_ms"
+        case avgVowelMs = "avg_vowel_ms"
+        case isProlonged = "is_prolonged"
+        case score
+        case feedback
+    }
+}
+
 public enum StutterDetectorError: LocalizedError {
     case invalidResponse
     case serverError(statusCode: Int, message: String)
@@ -949,6 +980,42 @@ public final class StutterDetectorClient: @unchecked Sendable {
         }
 
         return try JSONDecoder().decode(StutterAnalysisResult.self, from: data)
+    }
+
+    public func alignProlongedAudio(fileURL: URL, targetText: String) async throws -> ProlongedAlignmentResult {
+        let endpoint = baseURL.appendingPathComponent("align-prolonged")
+        let boundary = "Boundary-\(UUID().uuidString)"
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 30
+
+        let audioData = try Data(contentsOf: fileURL)
+        let filename = fileURL.lastPathComponent.isEmpty ? "recording.m4a" : fileURL.lastPathComponent
+        let mimeType = Self.mimeType(for: fileURL.pathExtension)
+
+        var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"target_text\"\r\n\r\n".data(using: .utf8)!)
+        body.append("\(targetText)\r\n".data(using: .utf8)!)
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
+        body.append(audioData)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        request.httpBody = body
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw StutterDetectorError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = String(data: data, encoding: .utf8) ?? "Unknown server error"
+            throw StutterDetectorError.serverError(statusCode: http.statusCode, message: msg)
+        }
+
+        return try JSONDecoder().decode(ProlongedAlignmentResult.self, from: data)
     }
 
     private static func mimeType(for ext: String) -> String {

@@ -8,10 +8,11 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
+from aligner import align_prolonged_speech, load_aligner_resources
 from detect import load_pipeline_resources, run_detection_pipeline
 from src.config import load_config
 
@@ -25,6 +26,7 @@ async def lifespan(_app: FastAPI):
     """Preload classifier, thresholds, and ASR backend once at startup."""
     if os.getenv("STUTTER_SKIP_PRELOAD", "0") != "1":
         load_pipeline_resources(DEFAULT_MODEL_PATH, DEFAULT_CONFIG_PATH)
+        load_aligner_resources()
     yield
 
 
@@ -85,6 +87,40 @@ async def analyze_audio(file: UploadFile = File(...)) -> dict[str, Any]:
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Audio analysis failed: {exc}") from exc
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+@app.post("/align-prolonged")
+async def align_prolonged(
+    file: UploadFile = File(...),
+    target_text: str = Form(...),
+) -> dict[str, Any]:
+    """Force-align uploaded audio against target_text and measure vowel prolongation."""
+    filename = Path(file.filename or "recording.m4a").name
+    suffix = Path(filename).suffix.lower() or ".m4a"
+    if suffix not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported audio format '{suffix}'. Supported: {sorted(ALLOWED_EXTENSIONS)}",
+        )
+
+    payload_bytes = await file.read()
+    if not payload_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(payload_bytes)
+            tmp_path = Path(tmp.name)
+
+        return align_prolonged_speech(tmp_path, target_text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Forced alignment failed: {exc}") from exc
     finally:
         if tmp_path is not None and tmp_path.exists():
             tmp_path.unlink(missing_ok=True)

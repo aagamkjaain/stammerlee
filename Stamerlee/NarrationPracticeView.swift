@@ -345,7 +345,14 @@ private enum NarrationQuestionError: LocalizedError {
 }
 
 enum NarrationQuestionGenerator {
+    private static var isRunningInPreviews: Bool {
+        ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    }
+
     static func generateQuestion(difficulty: String) async throws -> String {
+        guard !isRunningInPreviews else {
+            throw NarrationQuestionError.modelUnavailable
+        }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *) {
             let model = SystemLanguageModel.default

@@ -556,11 +556,16 @@ final class OnDeviceImageQuestionGenerator {
         }.value
     }
 
+    private static var isRunningInPreviews: Bool {
+        ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    }
+
     private func generateQuestionWithAppleFoundationModel(
         labels: [String],
         texts: [String],
         captionHint: String?
     ) async -> String? {
+        guard !Self.isRunningInPreviews else { return nil }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             let model = SystemLanguageModel.default

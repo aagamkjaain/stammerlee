@@ -6,11 +6,18 @@ import SwiftUI
 // =============================================================================
 
 // MARK: - 1. Prolonged Practice Screen (Supports Words, Sentences & Paragraphs)
+public struct ProlongedSpeechPrompt: Sendable, Hashable {
+    public let display: String
+    public let canonical: String
+}
+
 public struct ProlongedPracticeView: View {
     @Bindable public var state: AppState
-    @State private var fetchedPrompts: [String] = []
+    @State private var fetchedPrompts: [ProlongedSpeechPrompt] = []
     @State private var isLoading: Bool = true
     @State private var errorMessage: String?
+    @State private var alignmentScores: [Double] = []
+    @State private var prolongedHits: Int = 0
 
     private var isSentences: Bool {
         state.selectedDifficulty == "Sentences"
@@ -36,7 +43,7 @@ public struct ProlongedPracticeView: View {
                 errorView(message: errorMessage)
             } else {
                 SpeakPracticeScreen(
-                    prompts: fetchedPrompts,
+                    prompts: fetchedPrompts.map(\.display),
                     allowsMultilinePrompt: isSentences || isParagraphs,
                     showBackgroundImages: true,
                     onBack: {
@@ -46,7 +53,34 @@ public struct ProlongedPracticeView: View {
                         if state.selectedDifficulty == "Words" {
                             state.hasAttemptedProlongedEasy = true
                         }
+                        if !alignmentScores.isEmpty {
+                            let avg = alignmentScores.reduce(0, +) / Double(alignmentScores.count)
+                            state.lastProlongedScore = (avg * 10).rounded() / 10
+                            state.lastProlongedFeedback = "\(prolongedHits) of \(alignmentScores.count) prompts clearly prolonged."
+                        } else {
+                            state.lastProlongedScore = nil
+                            state.lastProlongedFeedback = nil
+                        }
                         state.navigate(to: .prolongedAnalysis)
+                    },
+                    onPromptRecorded: { index, _, audioURL in
+                        let canonical = index < fetchedPrompts.count
+                            ? fetchedPrompts[index].canonical
+                            : ""
+                        guard !canonical.isEmpty else { return (false, nil) }
+                        do {
+                            let res = try await StutterDetectorClient().alignProlongedAudio(
+                                fileURL: audioURL,
+                                targetText: canonical
+                            )
+                            if res.isProlonged {
+                                alignmentScores.append(res.score)
+                                prolongedHits += 1
+                            }
+                            return (res.isProlonged, "\(res.feedback) (\(Int(res.maxVowelMs))ms vowel)")
+                        } catch {
+                            return (false, "Alignment server offline — check stutter_api")
+                        }
                     }
                 )
             }
@@ -166,49 +200,24 @@ enum ProlongedSpeechAPIService {
         return URLSession(configuration: config)
     }()
 
-    static func fetchPrompts(for difficulty: String) async throws -> [String] {
+    static func fetchPromptItems(for difficulty: String) async throws -> [ProlongedSpeechPrompt] {
         switch difficulty {
         case "Paragraphs", "Hard":
             let sentences = try await fetchRandomSentences(count: 5, preferLonger: true)
-            return sentences.map { stretchVowels(in: $0, repeatCount: 2) }
+            return sentences.map {
+                ProlongedSpeechPrompt(display: $0, canonical: $0)
+            }
         case "Sentences", "Medium":
             let sentences = try await fetchRandomSentences(count: 6, preferLonger: false)
-            return sentences.map { stretchVowels(in: $0, repeatCount: 2) }
+            return sentences.map {
+                ProlongedSpeechPrompt(display: $0, canonical: $0)
+            }
         default:
             let words = try await fetchRandomWords(count: 8)
-            return words.map { stretchVowels(in: $0, repeatCount: 3) }
-        }
-    }
-
-    /// Stretches vowels in each word (e.g. "Name" -> "Naaameee") to cue prolonged speech.
-    private static func stretchVowels(in text: String, repeatCount: Int) -> String {
-        let vowels: Set<Character> = ["a", "e", "i", "o", "u", "A", "E", "I", "O", "U"]
-        var result = ""
-        result.reserveCapacity(text.count * 2)
-
-        let chars = Array(text)
-        var i = 0
-        while i < chars.count {
-            let ch = chars[i]
-            if vowels.contains(ch) {
-                // Consume any consecutive identical vowel so "ee" becomes "eee" rather than "eeeeee".
-                var runEnd = i + 1
-                while runEnd < chars.count, chars[runEnd].lowercased() == ch.lowercased() {
-                    runEnd += 1
-                }
-                let runLength = runEnd - i
-                let targetLength = max(runLength, repeatCount)
-                result.append(ch)
-                for _ in 1..<targetLength {
-                    result.append(ch.lowercased())
-                }
-                i = runEnd
-            } else {
-                result.append(ch)
-                i += 1
+            return words.map {
+                ProlongedSpeechPrompt(display: $0, canonical: $0)
             }
         }
-        return result
     }
 
     static func fetchRandomWords(count: Int) async throws -> [String] {
@@ -276,6 +285,9 @@ public struct ProlongedAnalysisView: View {
     }
 
     private var scoreText: String {
+        if let realScore = state.lastProlongedScore {
+            return String(format: "%.1f", realScore)
+        }
         switch level {
         case "Paragraphs":
             return "7.9"
@@ -295,7 +307,7 @@ public struct ProlongedAnalysisView: View {
             ExerciseAnalysisSkeletonView(
                 scoreText: scoreText,
                 maxScoreText: "/ 10",
-                subtitle: "Great job completing your prolonged speech session!",
+                subtitle: state.lastProlongedFeedback ?? "Great job completing your prolonged speech session!",
                 onDone: {
                     let score = Double(scoreText) ?? 8.8
                     state.recordProlongedScore(difficulty: level, score: score)
