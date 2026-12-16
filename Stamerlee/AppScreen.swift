@@ -1062,10 +1062,17 @@ public final class SpeechAudioRecorder {
             AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
         ]
         let audioRecorder = try AVAudioRecorder(url: url, settings: settings)
+        audioRecorder.isMeteringEnabled = true
         audioRecorder.record()
         recorder = audioRecorder
         currentURL = url
         return url
+    }
+
+    public func averagePowerDecibels() -> Float? {
+        guard let recorder, recorder.isRecording else { return nil }
+        recorder.updateMeters()
+        return recorder.averagePower(forChannel: 0)
     }
 
     public func stopRecording() -> URL? {

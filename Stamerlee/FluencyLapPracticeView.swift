@@ -430,8 +430,29 @@ public struct SpeakPracticeScreen: View {
                     _ = try await audioRecorder.startRecording()
                     guard !Task.isCancelled, isListening else { return }
                     advanceTask = Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(8))
-                        guard !Task.isCancelled else { return }
+                        var hasDetectedSpeech = false
+                        var silentTicks = 0
+                        let maxTicks = 80 // 8.0s max
+
+                        for _ in 0..<maxTicks {
+                            try? await Task.sleep(for: .milliseconds(100))
+                            guard !Task.isCancelled, isListening else { return }
+
+                            if let db = audioRecorder.averagePowerDecibels() {
+                                if db > -38.0 {
+                                    hasDetectedSpeech = true
+                                    silentTicks = 0
+                                } else if hasDetectedSpeech {
+                                    silentTicks += 1
+                                    // ~0.8s of silence after speaking -> auto-stop & check alignment
+                                    if silentTicks >= 8 {
+                                        break
+                                    }
+                                }
+                            }
+                        }
+
+                        guard !Task.isCancelled, isListening else { return }
                         stopListeningAndAdvance()
                     }
                 } catch {

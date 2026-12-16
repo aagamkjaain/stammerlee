@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 import re
@@ -29,6 +30,27 @@ def load_aligner_resources():
 def _normalize_words(text: str) -> list[str]:
     cleaned = re.sub(r"[^A-Z\s]", " ", text.upper())
     return [w for w in cleaned.split() if w]
+
+
+def _collapse_repeats(text: str) -> str:
+    """Collapse consecutive identical letters so stretched speech ('DAAAIRY') matches 'DAIRY'."""
+    out: list[str] = []
+    for ch in text:
+        if not out or out[-1] != ch:
+            out.append(ch)
+    return "".join(out)
+
+
+def _greedy_ctc_decode(log_probs: torch.Tensor, labels: tuple[str, ...]) -> str:
+    pred_ids = torch.argmax(log_probs[0], dim=-1).tolist()
+    chars: list[str] = []
+    prev_id = -1
+    for idx in pred_ids:
+        if idx != prev_id and idx != 0 and 0 <= idx < len(labels):
+            ch = labels[idx]
+            chars.append(" " if ch == "|" else ch)
+        prev_id = idx
+    return " ".join("".join(chars).split())
 
 
 def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str, Any]:
@@ -60,6 +82,26 @@ def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str
     with torch.inference_mode():
         emission, _ = model(waveform)
         log_probs = torch.log_softmax(emission, dim=-1)
+
+    decoded_text = _greedy_ctc_decode(log_probs.cpu(), labels)
+    target_joined = " ".join(words)
+    collapsed_target = _collapse_repeats(target_joined.replace(" ", ""))
+    collapsed_decoded = _collapse_repeats(decoded_text.replace(" ", ""))
+    similarity = SequenceMatcher(None, collapsed_target, collapsed_decoded).ratio()
+
+    if not collapsed_decoded or similarity < 0.45:
+        spoken_preview = decoded_text.lower() if decoded_text else "unclear speech"
+        return {
+            "target_text": target_joined.lower(),
+            "word_count": len(words),
+            "total_word_ms": 0.0,
+            "max_vowel_ms": 0.0,
+            "avg_vowel_ms": 0.0,
+            "is_prolonged": False,
+            "score": 4.0,
+            "feedback": f"Heard \"{spoken_preview}\" — please say \"{target_joined.lower()}\".",
+            "words": [],
+        }
 
     transcript = "|".join(words)
     target_indices = [dictionary[c] for c in transcript if c in dictionary]
