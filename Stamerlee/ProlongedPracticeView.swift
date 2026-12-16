@@ -78,7 +78,7 @@ public struct ProlongedPracticeView: View {
                                 alignmentScores.append(res.score)
                                 prolongedHits += 1
                             }
-                            return (res.isProlonged, "\(res.feedback) (\(Int(res.maxVowelMs))ms vowel)")
+                            return (res.isProlonged, "\(res.feedback) (\(Int(res.maxVowelMs))ms start)")
                         } catch {
                             return (false, "Alignment server offline — check stutter_api")
                         }
@@ -206,48 +206,35 @@ enum ProlongedSpeechAPIService {
         case "Paragraphs", "Hard":
             let sentences = try await fetchRandomSentences(count: 5, preferLonger: true)
             return sentences.map {
-                ProlongedSpeechPrompt(display: stretchVowelsTwice(in: $0), canonical: $0)
+                ProlongedSpeechPrompt(display: stretchInitialSound(in: $0, repeatCount: 3), canonical: $0)
             }
         case "Sentences", "Medium":
             let sentences = try await fetchRandomSentences(count: 6, preferLonger: false)
             return sentences.map {
-                ProlongedSpeechPrompt(display: stretchVowelsTwice(in: $0), canonical: $0)
+                ProlongedSpeechPrompt(display: stretchInitialSound(in: $0, repeatCount: 3), canonical: $0)
             }
         default:
             let words = try await fetchRandomWords(count: 8)
             return words.map {
-                ProlongedSpeechPrompt(display: stretchVowelsTwice(in: $0), canonical: $0)
+                ProlongedSpeechPrompt(display: stretchInitialSound(in: $0, repeatCount: 4), canonical: $0)
             }
         }
     }
 
-    private static func stretchVowelsTwice(in text: String) -> String {
-        let vowels: Set<Character> = ["a", "e", "i", "o", "u", "A", "E", "I", "O", "U"]
-        var result = ""
-        result.reserveCapacity(text.count * 2)
-
-        let chars = Array(text)
-        var i = 0
-        while i < chars.count {
-            let ch = chars[i]
-            if vowels.contains(ch) {
-                var runEnd = i + 1
-                while runEnd < chars.count, chars[runEnd].lowercased() == ch.lowercased() {
-                    runEnd += 1
-                }
-                let runLength = runEnd - i
-                let targetLength = max(runLength, 2)
-                result.append(ch)
-                for _ in 1..<targetLength {
-                    result.append(ch.lowercased())
-                }
-                i = runEnd
-            } else {
-                result.append(ch)
-                i += 1
+    /// Stretches the opening character of each word (e.g. "Awkward" -> "Aaaawkward")
+    /// to cue a slow progression into the initial sound.
+    private static func stretchInitialSound(in text: String, repeatCount: Int) -> String {
+        let words = text.split(separator: " ", omittingEmptySubsequences: false)
+        return words.map { token -> String in
+            guard let firstIndex = token.firstIndex(where: { $0.isLetter }) else {
+                return String(token)
             }
-        }
-        return result
+            let prefix = token[..<firstIndex]
+            let firstLetter = token[firstIndex]
+            let rest = token[token.index(after: firstIndex)...]
+            let stretched = String(firstLetter) + String(repeating: firstLetter.lowercased(), count: max(0, repeatCount - 1))
+            return String(prefix) + stretched + String(rest)
+        }.joined(separator: " ")
     }
 
     static func fetchRandomWords(count: Int) async throws -> [String] {

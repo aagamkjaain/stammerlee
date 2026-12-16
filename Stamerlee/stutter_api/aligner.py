@@ -134,7 +134,7 @@ def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str
     ms_per_frame = (audio_sec / max(num_frames, 1)) * 1000.0
 
     word_results: list[dict[str, Any]] = []
-    all_vowel_ms: list[float] = []
+    all_onset_ms: list[float] = []
     total_word_ms = 0.0
 
     for word, spans in zip(words, word_spans):
@@ -143,47 +143,43 @@ def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str
         word_ms = max(0.0, (word_end - word_start) * ms_per_frame)
         total_word_ms += word_ms
 
-        vowel_ms_in_word: list[float] = []
-        for idx, span in enumerate(spans):
-            ch = labels[span.token] if 0 <= span.token < len(labels) else ""
-            if ch in VOWELS:
-                # In CTC alignment, held vowels emit blank frames until the next phoneme.
-                end_frame = spans[idx + 1].start if idx + 1 < len(spans) else span.end
-                dur_ms = max(0.0, (end_frame - span.start) * ms_per_frame)
-                vowel_ms_in_word.append(dur_ms)
-                all_vowel_ms.append(dur_ms)
+        # Measure front-of-word progression across the initial sound (first 1-2 phonemes)
+        # including CTC blank frames emitted while the speaker eases into the start.
+        onset_end_idx = min(2, len(spans) - 1)
+        onset_end_frame = spans[onset_end_idx].start if onset_end_idx > 0 else spans[0].end
+        onset_ms = max(0.0, (onset_end_frame - spans[0].start) * ms_per_frame)
+        all_onset_ms.append(onset_ms)
 
-        word_max_vowel = max(vowel_ms_in_word, default=0.0)
-        word_prolonged = word_max_vowel >= 240.0
+        word_prolonged = onset_ms >= 240.0
         word_results.append(
             {
                 "word": word.lower(),
                 "duration_ms": round(word_ms, 1),
-                "max_vowel_ms": round(word_max_vowel, 1),
+                "onset_ms": round(onset_ms, 1),
                 "is_prolonged": word_prolonged,
             }
         )
 
-    max_vowel_ms = max(all_vowel_ms, default=0.0)
-    avg_vowel_ms = sum(all_vowel_ms) / len(all_vowel_ms) if all_vowel_ms else 0.0
-    is_prolonged = max_vowel_ms >= 240.0
+    max_onset_ms = max(all_onset_ms, default=0.0)
+    avg_onset_ms = sum(all_onset_ms) / len(all_onset_ms) if all_onset_ms else 0.0
+    is_prolonged = max_onset_ms >= 240.0
 
-    vowel_ratio = min(max_vowel_ms / 420.0, 1.0)
-    score = round(min(9.8, max(4.0, 5.0 + 4.8 * vowel_ratio)), 1)
+    onset_ratio = min(max_onset_ms / 420.0, 1.0)
+    score = round(min(9.8, max(4.0, 5.0 + 4.8 * onset_ratio)), 1)
 
     if is_prolonged:
-        feedback = "Great stretch! Smooth vowel prolongation."
-    elif max_vowel_ms >= 150.0:
-        feedback = "Almost there — hold the vowel sound a little longer."
+        feedback = "Great start! Smooth slow progression."
+    elif max_onset_ms >= 150.0:
+        feedback = "Almost there — ease a bit slower into the start."
     else:
-        feedback = "Too fast — try stretching the vowels slowly."
+        feedback = "Too fast at the start — stretch the opening sound."
 
     return {
         "target_text": " ".join(w.lower() for w in words),
         "word_count": len(word_results),
         "total_word_ms": round(total_word_ms, 1),
-        "max_vowel_ms": round(max_vowel_ms, 1),
-        "avg_vowel_ms": round(avg_vowel_ms, 1),
+        "max_vowel_ms": round(max_onset_ms, 1),
+        "avg_vowel_ms": round(avg_onset_ms, 1),
         "is_prolonged": is_prolonged,
         "score": score,
         "feedback": feedback,

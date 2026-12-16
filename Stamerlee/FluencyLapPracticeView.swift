@@ -182,6 +182,7 @@ public struct SpeakPracticeScreen: View {
     @State private var wordsCompleted = 0
     @State private var audioRecorder = SpeechAudioRecorder()
     @State private var recordingStartTask: Task<Void, Never>?
+    @State private var spokenProgress: Double = 0.0
     @State private var alignmentFeedback: String?
     @State private var isCheckingAlignment = false
 
@@ -346,10 +347,17 @@ public struct SpeakPracticeScreen: View {
 
     private var promptDisplay: some View {
         let prompt = currentPrompt
+        let highlightedCount: Int = {
+            guard !prompt.isEmpty else { return 0 }
+            if onPromptRecorded != nil, spokenProgress > 0 {
+                return min(prompt.count, max(1, Int(round(spokenProgress * Double(prompt.count)))))
+            }
+            return 1
+        }()
         let highlighted = (
-            Text(String(prompt.prefix(1)))
+            Text(String(prompt.prefix(highlightedCount)))
                 .foregroundStyle(StamerleeTheme.accentPurpleLight)
-            + Text(String(prompt.dropFirst()))
+            + Text(String(prompt.dropFirst(highlightedCount)))
                 .foregroundStyle(.white)
         )
         .font(.system(size: promptFontSize, weight: .bold, design: .rounded))
@@ -357,6 +365,7 @@ public struct SpeakPracticeScreen: View {
         .minimumScaleFactor(0.7)
         .lineLimit(allowsMultilinePrompt ? 4 : 1)
         .frame(maxWidth: .infinity)
+        .animation(.linear(duration: 0.1), value: highlightedCount)
 
         return VStack(spacing: 8) {
             if let headerPrompt = currentHeaderPrompt {
@@ -417,6 +426,7 @@ public struct SpeakPracticeScreen: View {
         advanceTask?.cancel()
         recordingStartTask?.cancel()
         alignmentFeedback = nil
+        spokenProgress = 0.0
 
         withAnimation(.easeInOut(duration: 0.22)) {
             isListening = true
@@ -442,6 +452,7 @@ public struct SpeakPracticeScreen: View {
                                 if db > -38.0 {
                                     hasDetectedSpeech = true
                                     silentTicks = 0
+                                    spokenProgress = min(1.0, spokenProgress + 0.045)
                                 } else if hasDetectedSpeech {
                                     silentTicks += 1
                                     // ~0.8s of silence after speaking -> auto-stop & check alignment
@@ -492,6 +503,7 @@ public struct SpeakPracticeScreen: View {
                     isCheckingAlignment = false
                     withAnimation(.easeInOut(duration: 0.2)) {
                         alignmentFeedback = outcome.feedback
+                        spokenProgress = 0.0
                         if outcome.passed {
                             advanceWord()
                         }
