@@ -160,6 +160,7 @@ public struct FluencyLapPracticeView: View {
 
 public struct SpeakPracticeScreen: View {
     let prompts: [String]
+    let smallHeaderPrompts: [String]?
     let instruction: String?
     let onBack: () -> Void
     let onFinish: () -> Void
@@ -186,6 +187,7 @@ public struct SpeakPracticeScreen: View {
 
     public init(
         prompts: [String],
+        smallHeaderPrompts: [String]? = nil,
         instruction: String? = nil,
         allowsMultilinePrompt: Bool = false,
         showBackgroundImages: Bool = false,
@@ -199,6 +201,7 @@ public struct SpeakPracticeScreen: View {
         onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))? = nil
     ) {
         self.prompts = prompts
+        self.smallHeaderPrompts = smallHeaderPrompts
         self.instruction = instruction
         self.allowsMultilinePrompt = allowsMultilinePrompt
         self.showBackgroundImages = showBackgroundImages
@@ -219,6 +222,11 @@ public struct SpeakPracticeScreen: View {
     private var currentPrompt: String {
         guard !prompts.isEmpty else { return "" }
         return prompts[min(currentWordIndex, prompts.count - 1)]
+    }
+
+    private var currentHeaderPrompt: String? {
+        guard let smallHeaderPrompts, !smallHeaderPrompts.isEmpty else { return nil }
+        return smallHeaderPrompts[min(currentWordIndex, smallHeaderPrompts.count - 1)]
     }
 
     public var body: some View {
@@ -286,7 +294,7 @@ public struct SpeakPracticeScreen: View {
                 if showMicrophonePrompt {
                     Text(allowsMultilinePrompt ? "Tap and speak the prompt" : "Tap and speak the word")
                         .font(.system(size: 14, weight: .regular, design: .rounded))
-                        .foregroundStyle(Color(red: 194 / 255, green: 192 / 255, blue: 218 / 255))
+                        .foregroundStyle(.white)
                         .padding(.top, 8)
                 }
 
@@ -349,10 +357,19 @@ public struct SpeakPracticeScreen: View {
         .minimumScaleFactor(0.7)
         .lineLimit(allowsMultilinePrompt ? 4 : 1)
         .frame(maxWidth: .infinity)
+
+        return VStack(spacing: 8) {
+            if let headerPrompt = currentHeaderPrompt {
+                Text(headerPrompt)
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(allowsMultilinePrompt ? 3 : 1)
+            }
+            highlighted
+        }
         .id(currentWordIndex)
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
-
-        return highlighted
     }
 
     private var promptFontSize: CGFloat {
@@ -366,7 +383,7 @@ public struct SpeakPracticeScreen: View {
         VStack(spacing: 10) {
             Text("\(currentWordIndex + 1) of \(promptCount)")
                 .font(.system(size: 13, weight: .regular, design: .rounded))
-                .foregroundStyle(Color(red: 147 / 255, green: 145 / 255, blue: 175 / 255))
+                .foregroundStyle(.white)
 
             HStack(spacing: 7) {
                 ForEach(0..<min(promptCount, 8), id: \.self) { index in

@@ -44,6 +44,7 @@ public struct ProlongedPracticeView: View {
             } else {
                 SpeakPracticeScreen(
                     prompts: fetchedPrompts.map(\.display),
+                    smallHeaderPrompts: fetchedPrompts.map(\.canonical),
                     allowsMultilinePrompt: isSentences || isParagraphs,
                     showBackgroundImages: true,
                     onBack: {
@@ -205,19 +206,48 @@ enum ProlongedSpeechAPIService {
         case "Paragraphs", "Hard":
             let sentences = try await fetchRandomSentences(count: 5, preferLonger: true)
             return sentences.map {
-                ProlongedSpeechPrompt(display: $0, canonical: $0)
+                ProlongedSpeechPrompt(display: stretchVowelsTwice(in: $0), canonical: $0)
             }
         case "Sentences", "Medium":
             let sentences = try await fetchRandomSentences(count: 6, preferLonger: false)
             return sentences.map {
-                ProlongedSpeechPrompt(display: $0, canonical: $0)
+                ProlongedSpeechPrompt(display: stretchVowelsTwice(in: $0), canonical: $0)
             }
         default:
             let words = try await fetchRandomWords(count: 8)
             return words.map {
-                ProlongedSpeechPrompt(display: $0, canonical: $0)
+                ProlongedSpeechPrompt(display: stretchVowelsTwice(in: $0), canonical: $0)
             }
         }
+    }
+
+    private static func stretchVowelsTwice(in text: String) -> String {
+        let vowels: Set<Character> = ["a", "e", "i", "o", "u", "A", "E", "I", "O", "U"]
+        var result = ""
+        result.reserveCapacity(text.count * 2)
+
+        let chars = Array(text)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if vowels.contains(ch) {
+                var runEnd = i + 1
+                while runEnd < chars.count, chars[runEnd].lowercased() == ch.lowercased() {
+                    runEnd += 1
+                }
+                let runLength = runEnd - i
+                let targetLength = max(runLength, 2)
+                result.append(ch)
+                for _ in 1..<targetLength {
+                    result.append(ch.lowercased())
+                }
+                i = runEnd
+            } else {
+                result.append(ch)
+                i += 1
+            }
+        }
+        return result
     }
 
     static func fetchRandomWords(count: Int) async throws -> [String] {
