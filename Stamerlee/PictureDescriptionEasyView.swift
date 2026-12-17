@@ -14,6 +14,8 @@ public struct PictureDescriptionEasyView: View {
     @State private var isListening = false
     @State private var isAnalyzingSpeech = false
     @State private var recordedAudioURL: URL?
+    @State private var detectedWordsInSession: [String] = []
+    @State private var computedScoreText: String?
     @State private var speechAnalysisSubtitle: String?
     @State private var audioRecorder = SpeechAudioRecorder()
     @State private var payload: PictureDescriptionPromptPayload?
@@ -138,9 +140,11 @@ public struct PictureDescriptionEasyView: View {
 
     private var analysisView: some View {
         ExerciseAnalysisSkeletonView(
-            scoreText: scoreText,
+            scoreText: computedScoreText ?? scoreText,
             maxScoreText: "/ 10",
             subtitle: speechAnalysisSubtitle ?? "Great job completing your picture description session!",
+            wordsList: detectedWordsInSession,
+            selectedWords: $state.beatBuddySelectedWords,
             onDone: {
                 state.navigate(to: .homeDashboard)
             }
@@ -180,8 +184,11 @@ public struct PictureDescriptionEasyView: View {
             do {
                 let result = try await StutterDetectorClient().analyzeAudio(fileURL: url)
                 let newWords = state.recordDetectedStutterWords(from: result)
+                detectedWordsInSession = newWords
+                let calculated = max(4.0, min(9.8, 9.6 - Double(result.summary.stutterEvents) * 0.4))
+                computedScoreText = String(format: "%.1f", calculated)
                 if !newWords.isEmpty {
-                    speechAnalysisSubtitle = "Added to BeatBuddy: \(newWords.joined(separator: ", "))"
+                    speechAnalysisSubtitle = "Stuttered words detected (added to BeatBuddy):"
                 } else {
                     speechAnalysisSubtitle = "No stutters detected (\(result.summary.stutterEvents) events). Great fluency!"
                 }

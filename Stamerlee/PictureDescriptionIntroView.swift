@@ -207,40 +207,23 @@ public struct PictureDescriptionIntroView: View {
                 .padding(.bottom, 14)
 
             // Picture Demonstration Card
-            ZStack(alignment: .bottom) {
-                Group {
-                    if let uiImage = UIImage(named: "picturedesintro") ?? UIImage(contentsOfFile: Bundle.main.path(forResource: "picturedesintro", ofType: "png") ?? "") {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .scaledToFill()
-                    } else if let uiImage = UIImage(named: "PictureHero") ?? UIImage(named: "picturehero") ?? UIImage(contentsOfFile: Bundle.main.path(forResource: "picturehero", ofType: "png") ?? "") {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Image("picturedesintro")
-                            .resizable()
-                            .scaledToFill()
-                    }
+            Group {
+                if let uiImage = UIImage(named: "picturedesintro") ?? UIImage(contentsOfFile: Bundle.main.path(forResource: "picturedesintro", ofType: "png") ?? "") {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                } else if let uiImage = UIImage(named: "PictureHero") ?? UIImage(named: "picturehero") ?? UIImage(contentsOfFile: Bundle.main.path(forResource: "picturehero", ofType: "png") ?? "") {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image("picturedesintro")
+                        .resizable()
+                        .scaledToFill()
                 }
-                .frame(width: min(w * 0.78, 280), height: 165)
-                .clipped()
-
-                // Bottom hint badge
-                HStack(spacing: 4) {
-                    Image(systemName: "text.bubble.fill")
-                        .font(.system(size: 11))
-                    Text("e.g. \"A girl reading a book under a peaceful tree\"")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
-                .background(Color.black.opacity(0.65))
             }
-            .frame(width: min(w * 0.78, 280), height: 165)
+            .frame(width: min(w * 0.88, 340), height: 230)
+            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
