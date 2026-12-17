@@ -48,34 +48,34 @@ public struct NarrationPracticeView: View {
             .padding(.top, 16)
 
             Text("Narration")
-                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 24)
-                .padding(.top, 22)
-
-            Text("Speak freely for 2–3 minutes to answer the question below.")
-                .font(.system(size: 14, design: .rounded))
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(.horizontal, 24)
-                .padding(.top, 8)
-
-            SelfieCameraPreview()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
-
-            promptCard
                 .padding(.horizontal, 24)
                 .padding(.top, 14)
 
-            Spacer(minLength: 12)
+            Text("Speak freely for 2–3 minutes to answer the question below.")
+                .font(.system(size: 13.5, design: .rounded))
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(.horizontal, 24)
+                .padding(.top, 4)
+
+            SelfieCameraPreview()
+                .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
+                .layoutPriority(1)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+
+            promptCard
+                .padding(.horizontal, 24)
+                .padding(.top, 10)
 
             PulsingMicrophoneButton(isListening: $isListening) {
                 toggleRecording()
             }
             .frame(maxWidth: .infinity)
-            .padding(.bottom, 22)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
 
             if isAnalyzingSpeech {
                 HStack(spacing: 10) {
@@ -88,14 +88,14 @@ public struct NarrationPracticeView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 54)
                 .padding(.horizontal, 24)
-                .padding(.bottom, 24)
+                .padding(.bottom, 16)
             } else {
                 PrimaryActionButton(title: "Finish") {
                     Task { await completeAndAnalyze() }
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.horizontal, 24)
-                .padding(.bottom, 24)
+                .padding(.bottom, 16)
             }
         }
     }
@@ -118,15 +118,16 @@ public struct NarrationPracticeView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             } else if let question = generatedQuestion {
                 Text(question)
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(.black)
                     .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                     .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else if let generationError {
                 VStack(spacing: 8) {
                     Text(generationError)
@@ -372,13 +373,12 @@ enum NarrationQuestionGenerator {
 
             let session = LanguageModelSession(
                 instructions: """
-                You are a supportive speech-therapy coach creating a narration prompt.
-                Generate exactly ONE genuine, open-ended question that a person can answer aloud in 2 to 3 minutes.
+                You are a speech-therapy coach creating a concise narration prompt.
+                Output ONLY ONE short, meaningful question (under 18 words, 1 sentence) that invites a 2–3 minute personal story or reflection.
                 \(levelGuidance)
                 Rules:
-                - Output ONLY the question text.
-                - Do not include quotation marks, numbering, bullet points, labels, or extra commentary.
-                - Make it conversational, specific enough to spark ideas, and natural to answer in 2–3 minutes.
+                - Maximum 18 words. One sentence ending with a question mark.
+                - No preamble ("I'd love to hear...", "Feel free to..."), no follow-up sentences, no quotes, no bullets.
                 """
             )
 
@@ -386,15 +386,19 @@ enum NarrationQuestionGenerator {
             let entropy = UUID().uuidString.prefix(8)
             let prompt: String
             if randomWords.isEmpty {
-                prompt = "Create one fresh, original 2–3 minute narration question (variation \(entropy))."
+                prompt = "Ask one concise, meaningful question (max 18 words) for a 2–3 minute story (variation \(entropy))."
             } else {
-                prompt = "Create one fresh, original 2–3 minute narration question inspired by one or more of these random words: \(randomWords.joined(separator: ", ")). Make it natural and engaging to talk about for 2–3 minutes (variation \(entropy))."
+                prompt = "Ask one concise, meaningful question (max 18 words) inspired by \(randomWords.joined(separator: ", ")) for a 2–3 minute story (variation \(entropy))."
             }
-            let options = GenerationOptions(temperature: 0.95)
+            let options = GenerationOptions(temperature: 0.75, maximumResponseTokens: 45)
             let response = try await session.respond(to: prompt, options: options)
-            let cleaned = response.content
+            var cleaned = response.content
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'"))
+
+            if let qMark = cleaned.firstIndex(of: "?") {
+                cleaned = String(cleaned[...qMark])
+            }
 
             guard !cleaned.isEmpty else {
                 throw NarrationQuestionError.emptyResponse
