@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 import Vision
+import AVFoundation
+import Speech
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -13,12 +15,14 @@ public struct PictureDescriptionEasyView: View {
     @State private var isAnalysisVisible = false
     @State private var isListening = false
     @State private var isAnalyzingSpeech = false
-    @State private var recordedAudioURL: URL?
+    @State private var recordedAudioURLs: [URL] = []
+    @State private var liveTranscript: String = ""
     @State private var detectedWordsInSession: [String] = []
     @State private var computedScoreText: String?
     @State private var speechAnalysisSubtitle: String?
-    @State private var audioRecorder = SpeechAudioRecorder()
+    @State private var liveRecorder = LiveSpeechRecorder()
     @State private var payload: PictureDescriptionPromptPayload?
+    @State private var currentQuestionIndex: Int = 0
     @State private var errorMessage: String?
 
     private var difficulty: String {
@@ -45,7 +49,7 @@ public struct PictureDescriptionEasyView: View {
             state.attemptPictureDescription()
         }
         .onDisappear {
-            audioRecorder.cancelRecording()
+            liveRecorder.cancel()
         }
         .task {
             await loadPictureAndQuestion()
@@ -81,22 +85,64 @@ public struct PictureDescriptionEasyView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.horizontal, 20)
 
-            if let question = payload?.questionResult.question {
-                Text(question)
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.black)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .padding(.horizontal, 24)
-                    .padding(.top, 14)
+            if let questions = payload?.questionResult.questions, !questions.isEmpty {
+                let safeIndex = min(currentQuestionIndex, questions.count - 1)
+                VStack(spacing: 8) {
+                    Text(questions[safeIndex])
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.black)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
+
+                    if questions.count > 1 {
+                        HStack {
+                            Text("Question \(safeIndex + 1) of \(questions.count)")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.black.opacity(0.6))
+
+                            Spacer()
+
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    currentQuestionIndex = (safeIndex + 1) % questions.count
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(safeIndex + 1 < questions.count ? "Follow-up" : "First Question")
+                                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                                    Image(systemName: "arrow.right")
+                                        .font(.system(size: 11, weight: .bold))
+                                }
+                                .foregroundStyle(StamerleeTheme.primaryBlue)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 24)
+                .padding(.top, 14)
             }
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
+
+            if isListening || !liveTranscript.isEmpty {
+                Text(liveTranscript.isEmpty ? "Listening..." : "\"\(liveTranscript)\"")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.white.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 10)
+            }
 
             PulsingMicrophoneButton(isListening: $isListening) {
                 toggleRecording()
@@ -153,14 +199,25 @@ public struct PictureDescriptionEasyView: View {
 
     private func toggleRecording() {
         if isListening {
-            if let url = audioRecorder.stopRecording() {
-                recordedAudioURL = url
+            if let url = liveRecorder.stop() {
+                recordedAudioURLs.append(url)
             }
             isListening = false
+            // Automatically advance to the next follow-up question when the mic closes
+            if let count = payload?.questionResult.questions.count,
+               currentQuestionIndex + 1 < count {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    currentQuestionIndex += 1
+                    liveTranscript = ""
+                }
+            }
         } else {
             Task { @MainActor in
                 do {
-                    recordedAudioURL = try await audioRecorder.startRecording()
+                    liveTranscript = ""
+                    try await liveRecorder.start { text in
+                        liveTranscript = text
+                    }
                     isListening = true
                 } catch {
                     isListening = false
@@ -173,30 +230,48 @@ public struct PictureDescriptionEasyView: View {
     @MainActor
     private func finishAndAnalyze() async {
         if isListening {
-            if let url = audioRecorder.stopRecording() {
-                recordedAudioURL = url
+            if let url = liveRecorder.stop() {
+                recordedAudioURLs.append(url)
             }
             isListening = false
         }
 
-        if let url = recordedAudioURL {
+        if !recordedAudioURLs.isEmpty {
             isAnalyzingSpeech = true
-            do {
-                let result = try await StutterDetectorClient().analyzeAudio(fileURL: url)
-                let newWords = state.recordDetectedStutterWords(from: result)
-                detectedWordsInSession = newWords
-                let calculated = max(4.0, min(9.8, 9.6 - Double(result.summary.stutterEvents) * 0.4))
+            var allSessionWords: [String] = []
+            var seenWords = Set<String>()
+            var totalEvents = 0
+            var anySucceeded = false
+
+            for url in recordedAudioURLs {
+                if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: url) {
+                    anySucceeded = true
+                    totalEvents += result.summary.stutterEvents
+                    let newWords = state.recordDetectedStutterWords(from: result)
+                    for word in newWords {
+                        let key = word.lowercased()
+                        if !seenWords.contains(key) {
+                            seenWords.insert(key)
+                            allSessionWords.append(word)
+                        }
+                    }
+                }
+                try? FileManager.default.removeItem(at: url)
+            }
+            recordedAudioURLs.removeAll()
+
+            if anySucceeded {
+                detectedWordsInSession = allSessionWords
+                let calculated = max(4.0, min(9.8, 9.6 - Double(totalEvents) * 0.4))
                 computedScoreText = String(format: "%.1f", calculated)
-                if !newWords.isEmpty {
+                if !allSessionWords.isEmpty {
                     speechAnalysisSubtitle = "Stuttered words detected (added to BeatBuddy):"
                 } else {
-                    speechAnalysisSubtitle = "No stutters detected (\(result.summary.stutterEvents) events). Great fluency!"
+                    speechAnalysisSubtitle = "No stutters detected (\(totalEvents) events). Great fluency!"
                 }
-            } catch {
+            } else {
                 speechAnalysisSubtitle = "Session complete! (Start the stutter API server to sync words to BeatBuddy.)"
             }
-            try? FileManager.default.removeItem(at: url)
-            recordedAudioURL = nil
             isAnalyzingSpeech = false
         }
 
@@ -255,6 +330,7 @@ public struct PictureDescriptionEasyView: View {
 
     @MainActor
     private func loadPictureAndQuestion() async {
+        currentQuestionIndex = 0
         if let prefetched = state.prefetchedPictureDescription {
             payload = prefetched
             errorMessage = nil
@@ -402,22 +478,18 @@ final class UnsplashImageService {
     }
 
     private static let defaultSceneQueries: [String] = [
-        "street market",
-        "coffee shop people",
-        "city street",
-        "park picnic",
-        "kitchen cooking",
-        "farmers market",
-        "train station",
-        "beach people",
-        "hiking trail",
-        "dog park",
-        "harbor boats",
-        "bakery",
-        "bookstore",
-        "outdoor dining",
-        "bicycle street",
-        "travel adventure"
+        "people talking coffee shop",
+        "busy street market",
+        "family cooking kitchen",
+        "friends eating restaurant",
+        "people walking city street",
+        "bakery counter customer",
+        "barista making coffee",
+        "outdoor cafe people",
+        "bookstore people browsing",
+        "dog walker park",
+        "grocery store shopping",
+        "train station commuters"
     ]
 
     /// Fetch random photo metadata + downloaded UIImage from Unsplash.
@@ -475,8 +547,12 @@ final class UnsplashImageService {
 public struct ImageQuestionResult: Sendable {
     public let detectedLabels: [String]
     public let detectedText: [String]
-    public let question: String
+    public let questions: [String]
     public let usedAppleFoundationModel: Bool
+
+    public var question: String {
+        questions.first ?? ""
+    }
 }
 
 enum ImageAnalysisError: LocalizedError {
@@ -499,61 +575,70 @@ final class OnDeviceImageQuestionGenerator {
             throw ImageAnalysisError.missingCGImage
         }
 
-        let (labels, texts) = await analyzeImageWithVision(cgImage: cgImage)
+        let (labels, texts, personCount) = await analyzeImageWithVision(cgImage: cgImage)
 
-        if let aiQuestion = await generateQuestionWithAppleFoundationModel(
+        if let aiQuestions = await generateQuestionsWithAppleFoundationModel(
             labels: labels,
             texts: texts,
+            personCount: personCount,
             captionHint: imageCaptionHint
-        ) {
+        ), !aiQuestions.isEmpty {
             return ImageQuestionResult(
                 detectedLabels: labels,
                 detectedText: texts,
-                question: aiQuestion,
+                questions: aiQuestions,
                 usedAppleFoundationModel: true
             )
         }
 
-        let fallback = buildFallbackQuestion(labels: labels, captionHint: imageCaptionHint)
+        let fallback = buildFallbackQuestions(
+            labels: labels,
+            personCount: personCount,
+            captionHint: imageCaptionHint
+        )
         return ImageQuestionResult(
             detectedLabels: labels,
             detectedText: texts,
-            question: fallback,
+            questions: fallback,
             usedAppleFoundationModel: false
         )
     }
 
-    private func analyzeImageWithVision(cgImage: CGImage) async -> ([String], [String]) {
+    private func analyzeImageWithVision(cgImage: CGImage) async -> ([String], [String], Int) {
         await Task.detached(priority: .userInitiated) {
             let classifyRequest = VNClassifyImageRequest()
             let textRequest = VNRecognizeTextRequest()
             textRequest.recognitionLevel = .fast
+            let humanRequest = VNDetectHumanRectanglesRequest()
 
             #if targetEnvironment(simulator)
             classifyRequest.usesCPUOnly = true
             textRequest.usesCPUOnly = true
+            humanRequest.usesCPUOnly = true
             #endif
 
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             do {
-                try handler.perform([classifyRequest, textRequest])
+                try handler.perform([classifyRequest, textRequest, humanRequest])
             } catch {
                 // Simulator or restricted environments can fail to create an Espresso context;
                 // fall back gracefully using the Unsplash caption hint.
-                return ([], [])
+                return ([], [], 0)
             }
 
             let labels = (classifyRequest.results ?? [])
-                .filter { $0.confidence >= 0.25 }
-                .prefix(8)
+                .filter { $0.confidence >= 0.35 }
+                .prefix(6)
                 .map { $0.identifier.replacingOccurrences(of: "_", with: " ") }
 
             let texts = (textRequest.results ?? [])
                 .compactMap { $0.topCandidates(1).first?.string }
                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                .prefix(5)
+                .prefix(4)
 
-            return (Array(labels), Array(texts))
+            let personCount = (humanRequest.results ?? []).count
+
+            return (Array(labels), Array(texts), personCount)
         }.value
     }
 
@@ -561,11 +646,12 @@ final class OnDeviceImageQuestionGenerator {
         ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
     }
 
-    private func generateQuestionWithAppleFoundationModel(
+    private func generateQuestionsWithAppleFoundationModel(
         labels: [String],
         texts: [String],
+        personCount: Int,
         captionHint: String?
-    ) async -> String? {
+    ) async -> [String]? {
         guard !Self.isRunningInPreviews else { return nil }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
@@ -574,32 +660,45 @@ final class OnDeviceImageQuestionGenerator {
                 return nil
             }
 
-            let labelsStr = labels.isEmpty ? "general scene" : labels.joined(separator: ", ")
+            let labelsStr = labels.isEmpty ? "none" : labels.joined(separator: ", ")
             let textStr = texts.isEmpty ? "none" : texts.joined(separator: " | ")
             let hintStr = (captionHint?.isEmpty == false) ? captionHint! : "none"
+            let peopleStr = personCount == 0 ? "no people detected" : "\(personCount) person(s) detected"
 
             let prompt = """
-            An image was analyzed on-device with these details:
-            - Visual elements: \(labelsStr)
+            Image analysis facts (stick strictly to these facts):
+            - Photo description: \(hintStr)
+            - Detected objects/scene: \(labelsStr)
+            - People: \(peopleStr)
             - Visible text: \(textStr)
-            - Caption hint: \(hintStr)
 
-            Generate one fresh, engaging open-ended question about this picture so the user can speak for 15–30 seconds describing it.
+            Write 3 short speaking questions about this exact picture:
+            1. A main question asking what is shown in the scene.
+            2. A follow-up question asking about specific details or surroundings in the picture.
+            3. A follow-up question asking what might happen next or how the scene feels.
+
+            Put each question on its own line (3 lines total, no numbering or bullets).
             """
 
             do {
                 let session = LanguageModelSession(
                     instructions: """
-                    You are a supportive speech-therapy coach running a picture-description exercise.
-                    Ask ONE clear, engaging open-ended question based on the provided image details.
-                    Return only the question text with no quotes, numbering, or preamble.
+                    You are a speech-therapy coach running a picture-description exercise.
+                    CRITICAL RULE: Only mention objects, people, or settings explicitly present in the provided image analysis facts.
+                    Never invent time of day (e.g. night/evening), weather, people, or sounds that are not stated in the facts.
+                    Output exactly 3 concise questions, one per line, with no numbering, bullets, or quotes.
                     """
                 )
-                let response = try await session.respond(to: prompt, options: GenerationOptions(temperature: 0.9))
-                let trimmed = response.content
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”"))
-                return trimmed.isEmpty ? nil : trimmed
+                let response = try await session.respond(to: prompt, options: GenerationOptions(temperature: 0.35))
+                let lines = response.content
+                    .components(separatedBy: .newlines)
+                    .map {
+                        $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                            .replacingOccurrences(of: #"^\d+[\.\)]\s*"#, with: "", options: .regularExpression)
+                            .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”•- "))
+                    }
+                    .filter { !$0.isEmpty }
+                return lines.isEmpty ? nil : Array(lines.prefix(3))
             } catch {
                 return nil
             }
@@ -608,16 +707,116 @@ final class OnDeviceImageQuestionGenerator {
         return nil
     }
 
-    private func buildFallbackQuestion(labels: [String], captionHint: String?) -> String {
-        if let first = labels.first {
-            if labels.count >= 2 {
-                return "I see \(first) and \(labels[1]) in this picture. Can you describe what is happening in the scene and what stands out to you most?"
-            }
-            return "Looking at the \(first) in this picture, can you describe what is happening and what story this scene tells?"
-        }
+    private func buildFallbackQuestions(
+        labels: [String],
+        personCount: Int,
+        captionHint: String?
+    ) -> [String] {
+        let q1: String
         if let hint = captionHint, !hint.isEmpty {
-            return "Looking at this scene (\(hint)), can you describe what you see in detail?"
+            q1 = "Looking at this picture (\(hint)), can you describe the main scene?"
+        } else if let first = labels.first {
+            q1 = "Looking at the \(first) in this picture, what is the main thing you see?"
+        } else {
+            q1 = "What is the main scene shown in this picture?"
         }
-        return "Can you describe what you see in this picture, including the main objects, setting, and mood?"
+
+        let q2: String
+        if personCount > 0 {
+            q2 = "What are the people doing, and what details do you notice around them?"
+        } else if labels.count >= 2 {
+            q2 = "How do the \(labels[0]) and \(labels[1]) fit into the surroundings?"
+        } else {
+            q2 = "What specific objects, colors, or details stand out in the background?"
+        }
+
+        let q3 = "If you were standing in this place right now, what would you notice first or do next?"
+        return [q1, q2, q3]
+    }
+}
+
+// MARK: - Live Speech-to-Text + Audio File Recorder
+@MainActor
+private final class LiveSpeechRecorder {
+    private var audioEngine = AVAudioEngine()
+    private var audioFile: AVAudioFile?
+    private var currentURL: URL?
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var speechRecognizer = SFSpeechRecognizer(locale: Locale.current)
+        ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+
+    func start(onTranscript: @escaping @MainActor (String) -> Void) async throws {
+        let micGranted = await AVAudioApplication.requestRecordPermission()
+        guard micGranted else {
+            throw NSError(
+                domain: "LiveSpeechRecorder",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Microphone permission is required to record your speech."]
+            )
+        }
+
+        let speechStatus = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status)
+            }
+        }
+
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers])
+        try session.setActive(true)
+
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("picdesc-\(UUID().uuidString).wav")
+        let inputNode = audioEngine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        audioFile = file
+        currentURL = url
+
+        var request: SFSpeechAudioBufferRecognitionRequest?
+        if speechStatus == .authorized, let recognizer = speechRecognizer, recognizer.isAvailable {
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.shouldReportPartialResults = true
+            request = req
+            recognitionRequest = req
+            recognitionTask = recognizer.recognitionTask(with: req) { result, _ in
+                if let text = result?.bestTranscription.formattedString {
+                    Task { @MainActor in
+                        onTranscript(text)
+                    }
+                }
+            }
+        }
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            try? file.write(from: buffer)
+            request?.append(buffer)
+        }
+
+        audioEngine.prepare()
+        try audioEngine.start()
+    }
+
+    func stop() -> URL? {
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        recognitionRequest = nil
+        recognitionTask = nil
+        audioFile = nil
+        let url = currentURL
+        currentURL = nil
+        return url
+    }
+
+    func cancel() {
+        if let url = stop() {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 }
