@@ -14,11 +14,9 @@ public struct PictureDescriptionEasyView: View {
     @State private var isListening = false
     @State private var isAnalyzingSpeech = false
     @State private var recordedAudioURL: URL?
-    @State private var detectedWordsInSession: [String] = []
     @State private var speechAnalysisSubtitle: String?
     @State private var audioRecorder = SpeechAudioRecorder()
     @State private var payload: PictureDescriptionPromptPayload?
-    @State private var isLoading = false
     @State private var errorMessage: String?
 
     private var difficulty: String {
@@ -182,7 +180,6 @@ public struct PictureDescriptionEasyView: View {
             do {
                 let result = try await StutterDetectorClient().analyzeAudio(fileURL: url)
                 let newWords = state.recordDetectedStutterWords(from: result)
-                detectedWordsInSession = newWords
                 if !newWords.isEmpty {
                     speechAnalysisSubtitle = "Added to BeatBuddy: \(newWords.joined(separator: ", "))"
                 } else {
@@ -254,10 +251,8 @@ public struct PictureDescriptionEasyView: View {
         if let prefetched = state.prefetchedPictureDescription {
             payload = prefetched
             errorMessage = nil
-            isLoading = false
             return
         }
-        isLoading = true
         errorMessage = nil
         do {
             payload = try await state.getOrFetchPictureDescription()
@@ -265,7 +260,6 @@ public struct PictureDescriptionEasyView: View {
             payload = nil
             errorMessage = error.localizedDescription
         }
-        isLoading = false
     }
 
     private func completeCurrentDifficulty() {

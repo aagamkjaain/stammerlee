@@ -175,7 +175,6 @@ public struct SpeakPracticeScreen: View {
 
     @State private var currentWordIndex = 0
     @State private var isListening = false
-    @State private var pulse = false
     @State private var advanceTask: Task<Void, Never>?
     @State private var timeRemaining = 60
     @State private var sessionTimerTask: Task<Void, Never>?
@@ -183,6 +182,7 @@ public struct SpeakPracticeScreen: View {
     @State private var audioRecorder = SpeechAudioRecorder()
     @State private var recordingStartTask: Task<Void, Never>?
     @State private var spokenProgress: Double = 0.0
+    @State private var failedAttemptsForCurrentWord: Int = 0
     @State private var alignmentFeedback: String?
     @State private var isCheckingAlignment = false
 
@@ -286,6 +286,26 @@ public struct SpeakPracticeScreen: View {
                         .background(Color.white.opacity(0.14))
                         .clipShape(Capsule())
                         .padding(.top, 12)
+                }
+
+                if failedAttemptsForCurrentWord >= 4, !isCheckingAlignment {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            alignmentFeedback = nil
+                            spokenProgress = 0.0
+                            failedAttemptsForCurrentWord = 0
+                            advanceWord()
+                        }
+                    } label: {
+                        Text("Skip Word")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(StamerleeTheme.accentPurpleLight)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.1))
+                            .clipShape(Capsule())
+                    }
+                    .padding(.top, 8)
                 }
 
                 Spacer(minLength: 16)
@@ -430,7 +450,6 @@ public struct SpeakPracticeScreen: View {
 
         withAnimation(.easeInOut(duration: 0.22)) {
             isListening = true
-            pulse = true
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
@@ -467,7 +486,6 @@ public struct SpeakPracticeScreen: View {
                         stopListeningAndAdvance()
                     }
                 } catch {
-                    pulse = false
                     isListening = false
                     alignmentFeedback = error.localizedDescription
                 }
@@ -489,7 +507,6 @@ public struct SpeakPracticeScreen: View {
         recordingStartTask = nil
 
         withAnimation(.easeInOut(duration: 0.25)) {
-            pulse = false
             isListening = false
         }
 
@@ -505,7 +522,10 @@ public struct SpeakPracticeScreen: View {
                         alignmentFeedback = outcome.feedback
                         spokenProgress = 0.0
                         if outcome.passed {
+                            failedAttemptsForCurrentWord = 0
                             advanceWord()
+                        } else {
+                            failedAttemptsForCurrentWord += 1
                         }
                     }
                 } else {
@@ -586,7 +606,6 @@ public struct SpeakPracticeScreen: View {
         advanceTask?.cancel()
         sessionTimerTask?.cancel()
         isListening = false
-        pulse = false
         onFinish()
     }
 }

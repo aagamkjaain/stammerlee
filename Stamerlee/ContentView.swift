@@ -30,7 +30,6 @@ extension EnvironmentValues {
 public struct ContentView: View {
     @Namespace private var headerNamespace
     @State private var appState = AppState()
-    @State private var showQuickExercisePicker: Bool = false
     @State private var homeAvatarFrame: CGRect = .zero
     @State private var profileAvatarFrame: CGRect = .zero
     @State private var avatarHeroFrame: CGRect = .zero
@@ -176,36 +175,6 @@ public struct ContentView: View {
                 }
                 .zIndex(10)
             }
-
-            if appState.currentScreen != .launch && appState.currentScreen != .welcome {
-                HStack {
-                    Spacer()
-                    Button {
-                        showQuickExercisePicker = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "square.grid.2x2.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("Exercises")
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(
-                            Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.haptic)
-                    .padding(.trailing, 20)
-                    .padding(.top, 14)
-                }
-                .zIndex(15)
-            }
-        }
-        .sheet(isPresented: $showQuickExercisePicker) {
-            QuickExercisePickerSheet(state: appState)
         }
         .environment(\.profileAvatarFrameReporter) { slot, frame in
             switch slot {
@@ -274,89 +243,6 @@ public struct ContentView: View {
             removal: .move(edge: oppositeEdge)
                 .combined(with: .opacity)
         )
-    }
-}
-
-private struct QuickExercisePickerSheet: View {
-    @Bindable var state: AppState
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("Navigation") {
-                    pickerRow("Home Dashboard", icon: "house.fill", color: .blue) {
-                        state.navigate(to: .homeDashboard)
-                    }
-                }
-
-                Section("Exercises") {
-                    pickerRow("Daily Challenge (Fluency Lap)", icon: "stopwatch.fill", color: .purple) {
-                        state.navigate(to: .fluencyLapPractice)
-                    }
-                    pickerRow("Prolonged Speech · Words", icon: "waveform", color: .indigo) {
-                        state.selectedDifficulty = "Words"
-                        state.navigate(to: .prolongedPractice)
-                    }
-                    pickerRow("Prolonged Speech · Sentences", icon: "text.quote", color: .indigo) {
-                        state.selectedDifficulty = "Sentences"
-                        state.navigate(to: .prolongedPractice)
-                    }
-                    pickerRow("Prolonged Speech · Paragraphs", icon: "doc.text.fill", color: .indigo) {
-                        state.selectedDifficulty = "Paragraphs"
-                        state.navigate(to: .prolongedPractice)
-                    }
-                    pickerRow("Picture Description", icon: "photo.fill", color: .teal) {
-                        state.navigate(to: .pictureDescriptionPractice)
-                    }
-                    pickerRow("Dial Scene", icon: "phone.fill", color: .green) {
-                        state.navigate(to: .dialScene)
-                    }
-                    pickerRow("Beat Buddy", icon: "metronome.fill", color: .orange) {
-                        state.navigate(to: .beatBuddyBPM)
-                    }
-                    pickerRow("Narration", icon: "mic.fill", color: .pink) {
-                        state.navigate(to: .narrationPractice)
-                    }
-                }
-            }
-            .navigationTitle("Quick Exercise Picker")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-        .presentationDetents([.medium, .large])
-    }
-
-    private func pickerRow(
-        _ title: String,
-        icon: String,
-        color: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button {
-            dismiss()
-            action()
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(color)
-                    .frame(width: 28, height: 28)
-                    .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
-                Text(title)
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
-                    .foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-        }
     }
 }
 

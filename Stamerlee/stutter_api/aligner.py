@@ -13,8 +13,6 @@ import torchaudio
 
 from src.data.audio_utils import load_audio_ffmpeg
 
-VOWELS = {"A", "E", "I", "O", "U"}
-
 
 @lru_cache(maxsize=1)
 def load_aligner_resources():
