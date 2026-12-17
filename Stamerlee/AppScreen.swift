@@ -767,7 +767,16 @@ public final class AppState {
         for event in result.events {
             let rawCandidates: [String]
             if !event.words.isEmpty {
-                rawCandidates = event.words.map(\.word)
+                if event.source == "transcript_repetition" || event.words.count == 1 {
+                    rawCandidates = [event.words[0].word]
+                } else {
+                    // Pick the single word closest to the event's midpoint rather than every word in the 3s window
+                    let mid = (event.startSec + event.endSec) / 2.0
+                    let closest = event.words.min { a, b in
+                        abs(((a.start + a.end) / 2.0) - mid) < abs(((b.start + b.end) / 2.0) - mid)
+                    }
+                    rawCandidates = closest.map { [$0.word] } ?? []
+                }
             } else if let nextWord = event.nearestWords?.next?.word {
                 rawCandidates = [nextWord]
             } else if let prevWord = event.nearestWords?.prev?.word {

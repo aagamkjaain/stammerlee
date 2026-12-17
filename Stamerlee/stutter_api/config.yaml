@@ -70,7 +70,7 @@ inference:
   frame_resolution_sec: 0.1
   aggregation: mean  # "mean" or "max"
   median_filter_frames: 3
-  min_event_duration_sec: 0.2
+  min_event_duration_sec: 0.35
   merge_gap_sec: 0.15
   use_vad: true
   vad_threshold: 0.5
@@ -78,10 +78,10 @@ inference:
     backend: faster-whisper  # "faster-whisper", "whisperx", or "wav2vec2-ctc"
     model_size: base
     language: en
-    initial_prompt: "Um, I I I was, uh, going to the the store, and I— I couldn't say it."
+    initial_prompt: ""
     device: auto
     compute_type: auto
   alignment:
-    min_iou_or_overlap: 0.15
+    min_iou_or_overlap: 0.35
     detect_transcript_repetitions: true
     repetition_confidence: 0.75
