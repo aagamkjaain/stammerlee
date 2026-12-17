@@ -5,8 +5,10 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import shutil
 import tempfile
 from typing import Any
+import urllib.request
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,14 +19,31 @@ from detect import load_pipeline_resources, run_detection_pipeline
 from src.config import load_config
 
 DEFAULT_MODEL_PATH = os.getenv("STUTTER_MODEL_PATH", "checkpoints/best.pt")
+DEFAULT_MODEL_URL = os.getenv(
+    "STUTTER_MODEL_URL",
+    "https://huggingface.co/aagamkjaain/stamerlee-stutter-detector/resolve/main/best.pt",
+)
 DEFAULT_CONFIG_PATH = os.getenv("STUTTER_CONFIG_PATH", "config.yaml")
 ALLOWED_EXTENSIONS = {".wav", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".flac"}
+
+
+def ensure_model_checkpoint(model_path: str = DEFAULT_MODEL_PATH) -> None:
+    """Download best.pt from Hugging Face if it isn't present locally."""
+    target = Path(model_path)
+    if target.exists() and target.stat().st_size > 0:
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_suffix(".pt.tmp")
+    with urllib.request.urlopen(DEFAULT_MODEL_URL, timeout=300) as resp, open(tmp_path, "wb") as out:
+        shutil.copyfileobj(resp, out)
+    tmp_path.replace(target)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Preload classifier, thresholds, and ASR backend once at startup."""
     if os.getenv("STUTTER_SKIP_PRELOAD", "0") != "1":
+        ensure_model_checkpoint(DEFAULT_MODEL_PATH)
         load_pipeline_resources(DEFAULT_MODEL_PATH, DEFAULT_CONFIG_PATH)
         load_aligner_resources()
     yield
