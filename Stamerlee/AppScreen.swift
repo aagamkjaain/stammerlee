@@ -4,6 +4,7 @@ import SwiftUI
 import Observation
 import UserNotifications
 import AVFoundation
+import TipKit
 
 public enum AvatarHeroSlot: String, Hashable {
     case home
@@ -332,7 +333,8 @@ public final class AppState {
     public var fluencyLapPreviousWordCount: Int = 42
     public var fluencyLapPersonalBest: Int = 56
     public var dailyPracticeMinutes: Int = 10
-    public var currentStreakDays: Int = 3
+    public var currentStreakDays: Int = 0
+    public var lastPracticeDateKey: String? = nil
     public var profileName: String = "Test User"
     public var userName: String = "Test User"
     /// Drives the glass sign-in overlay that pops up over Onboarding 2.
@@ -479,11 +481,64 @@ public final class AppState {
         fluencyLapPreviousWordCount = 42
         fluencyLapPersonalBest = 56
         reminderEnabled = false
+        lastPracticeDateKey = nil
+        UserDefaults.standard.removeObject(forKey: "stamerlee_streak_days")
+        UserDefaults.standard.removeObject(forKey: "stamerlee_last_practice_day")
+        try? Tips.resetDatastore()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         navigate(to: .welcome, forward: false)
     }
-    
-    public init() {}
+
+    public init() {
+        loadStreakState()
+    }
+
+    private static let streakDaysKey = "stamerlee_streak_days"
+    private static let lastPracticeDayKey = "stamerlee_last_practice_day"
+
+    private static func dayKey(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar.current
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    public func loadStreakState() {
+        let savedStreak = UserDefaults.standard.integer(forKey: Self.streakDaysKey)
+        let savedDay = UserDefaults.standard.string(forKey: Self.lastPracticeDayKey)
+        lastPracticeDateKey = savedDay
+
+        let todayKey = Self.dayKey(for: Date())
+        let yesterdayDate = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+        let yesterdayKey = Self.dayKey(for: yesterdayDate)
+
+        if let savedDay, savedDay == todayKey || savedDay == yesterdayKey {
+            currentStreakDays = max(savedStreak, 0)
+        } else {
+            currentStreakDays = 0
+            UserDefaults.standard.set(0, forKey: Self.streakDaysKey)
+        }
+    }
+
+    public func recordPracticeActivity() {
+        let todayKey = Self.dayKey(for: Date())
+        if lastPracticeDateKey == todayKey {
+            return
+        }
+
+        let yesterdayDate = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+        let yesterdayKey = Self.dayKey(for: yesterdayDate)
+
+        if lastPracticeDateKey == yesterdayKey {
+            currentStreakDays = max(currentStreakDays, 0) + 1
+        } else {
+            currentStreakDays = 1
+        }
+        lastPracticeDateKey = todayKey
+        UserDefaults.standard.set(currentStreakDays, forKey: Self.streakDaysKey)
+        UserDefaults.standard.set(todayKey, forKey: Self.lastPracticeDayKey)
+    }
 
     public func selectTab(_ tab: AppTab) {
         withAnimation(.easeInOut(duration: 0.22)) {
@@ -521,6 +576,7 @@ public final class AppState {
             hasReceivedProlongedEasyScore = true
             prolongedEasyScore = score
         }
+        recordPracticeActivity()
     }
 
     @MainActor
@@ -528,6 +584,7 @@ public final class AppState {
         hasCompletedPictureDescription = true
         hasAttemptedPictureDescription = true
         completedPictureDescriptionDifficulties.insert("Completed")
+        recordPracticeActivity()
         prefetchedPictureDescription = nil
         pictureDescriptionPrefetchTask?.cancel()
         pictureDescriptionPrefetchTask = nil
@@ -540,11 +597,13 @@ public final class AppState {
 
     public func completeBeatBuddy() {
         hasCompletedBeatBuddy = true
+        recordPracticeActivity()
     }
 
     @MainActor
     public func completeNarration() {
         completedNarrationDifficulties.insert("Completed")
+        recordPracticeActivity()
         prefetchedNarrationQuestion = nil
         narrationPrefetchTask?.cancel()
         narrationPrefetchTask = nil
@@ -1097,6 +1156,69 @@ public final class SpeechAudioRecorder {
             try? FileManager.default.removeItem(at: url)
         }
         currentURL = nil
+    }
+}
+
+// MARK: - TipKit Walkthrough (Exercises -> Practice -> Daily Challenge)
+public struct ExercisesWalkthroughTip: Tip {
+    public init() {}
+
+    public var title: Text {
+        Text("1. Start with Exercises")
+    }
+
+    public var message: Text? {
+        Text("Begin with Prolonged Speech to practice slow, steady starts and unlock the next exercises.")
+    }
+
+    public var image: Image? {
+        Image(systemName: "waveform.path.ecg")
+    }
+}
+
+public struct PracticeWalkthroughTip: Tip {
+    @Parameter
+    public static var hasStartedExercise: Bool = false
+
+    public init() {}
+
+    public var title: Text {
+        Text("2. Tap the Mic & Practice")
+    }
+
+    public var message: Text? {
+        Text("Tap the microphone, speak slowly into the opening sound, and finish to build your daily streak.")
+    }
+
+    public var image: Image? {
+        Image(systemName: "mic.fill")
+    }
+
+    public var rules: [Rule] {
+        #Rule(Self.$hasStartedExercise) { $0 == true }
+    }
+}
+
+public struct DailyChallengeWalkthroughTip: Tip {
+    @Parameter
+    public static var hasPracticed: Bool = false
+
+    public init() {}
+
+    public var title: Text {
+        Text("3. Try the Daily Challenge")
+    }
+
+    public var message: Text? {
+        Text("Take a 60-second Fluency Lap anytime to test your pace and keep your streak alive.")
+    }
+
+    public var image: Image? {
+        Image(systemName: "flame.fill")
+    }
+
+    public var rules: [Rule] {
+        #Rule(Self.$hasPracticed) { $0 == true }
     }
 }
 

@@ -1554,6 +1554,7 @@ public struct DialSceneView: View {
                             engine.stopAllAudio()
                             state.hasAttemptedDialScene = true
                             state.hasCompletedDialScene = true
+                            state.recordPracticeActivity()
                             stage = .analysis
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))

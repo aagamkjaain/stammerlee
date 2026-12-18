@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import TipKit
 
 // MARK: - Home Dashboard View (Screenshot 2: "Welcome")
 /// Main application hub with daily goals, exercise modules, and bottom tab bar.
@@ -11,6 +12,8 @@ public struct HomeDashboardView: View {
     @State private var lockedAlertTitle: String = "Exercise Locked"
     @State private var lockedAlertMessage: String = ""
     @State private var cardsAppeared: Bool = true
+    private let exercisesTip = ExercisesWalkthroughTip()
+    private let dailyChallengeTip = DailyChallengeWalkthroughTip()
     
     public init(state: AppState) {
         self.state = state
@@ -59,6 +62,7 @@ public struct HomeDashboardView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         // Fluency Lap Card
                         fluencyLapCard
+                            .popoverTip(dailyChallengeTip, arrowEdge: .top)
                             .offset(y: cardsAppeared ? 0 : 36)
                             .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                             .opacity(cardsAppeared ? 1 : 0)
@@ -80,12 +84,15 @@ public struct HomeDashboardView: View {
                                 isLocked: !state.isProlongedSpeechUnlocked,
                                 iconName: "IconProlongedSpeech"
                             ) {
+                                exercisesTip.invalidate(reason: .actionPerformed)
+                                PracticeWalkthroughTip.hasStartedExercise = true
                                 state.navigate(
                                     to: state.hasSeenProlongedSpeechIntro
                                         ? .prolongedSpeechDifficulty
                                         : .prolongedSpeechIntro
                                 )
                             }
+                            .popoverTip(exercisesTip, arrowEdge: .top)
                             
                             // 2. Picture Description (Level 2 - Unlocks after Prolonged Speech)
                             exerciseRow(
@@ -301,6 +308,7 @@ public struct HomeDashboardView: View {
             .padding(.vertical, 2)
 
             Button {
+                dailyChallengeTip.invalidate(reason: .actionPerformed)
                 if state.hasCompletedFluencyLapIntro {
                     state.fluencyLapWordCount = 20
                     state.navigate(to: .fluencyLapCountdown)
