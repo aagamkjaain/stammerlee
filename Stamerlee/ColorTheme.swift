@@ -18,6 +18,7 @@ public enum StamerleeTheme {
     /// Vibrant primary brand purple: #8b70f5
     public static let primaryPurple = Color(red: 139 / 255, green: 112 / 255, blue: 245 / 255)
     public static let primaryPurpleDark = Color(red: 118 / 255, green: 90 / 255, blue: 228 / 255)
+    public static let tipPurpleDark = Color(red: 56 / 255, green: 42 / 255, blue: 108 / 255)
     
     /// Vibrant primary brand purple used for all primary action buttons, highlights, and interactive states: #8b70f5
     public static let primaryBlue = Color(red: 139 / 255, green: 112 / 255, blue: 245 / 255)

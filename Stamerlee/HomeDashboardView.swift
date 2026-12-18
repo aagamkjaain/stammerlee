@@ -60,15 +60,17 @@ public struct HomeDashboardView: View {
                 .padding(.bottom, 10)
 
                 // Scrollable Body Content
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        // Fluency Lap Card
-                        fluencyLapCard
-                            .overlay(alignment: .top) {
-                                FloatingAboveTipView(tip: dailyChallengeTip)
-                            }
-                            .zIndex(10)
-                            .offset(y: cardsAppeared ? 0 : 36)
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            // Fluency Lap Card
+                            fluencyLapCard
+                                .id("dailyChallengeSection")
+                                .overlay(alignment: .bottom) {
+                                    FloatingBelowTipView(tip: dailyChallengeTip)
+                                }
+                                .zIndex(state.walkthroughStep == 2 ? 60 : 10)
+                                .offset(y: cardsAppeared ? 0 : 36)
                             .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                             .opacity(cardsAppeared ? 1 : 0)
                             .animation(
@@ -174,6 +176,7 @@ public struct HomeDashboardView: View {
                                         : .beatBuddyIntro
                                 )
                             }
+                            .id("beatBuddySection")
                             .overlay(alignment: .top) {
                                 FloatingAboveTipView(tip: beatBuddyTip)
                             }
@@ -195,6 +198,18 @@ public struct HomeDashboardView: View {
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
                 .zIndex(20)
+                .onAppear {
+                    if state.walkthroughStep == 4 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            withAnimation(.easeInOut(duration: 0.35)) {
+                                scrollProxy.scrollTo("beatBuddySection", anchor: .bottom)
+                            }
+                        }
+                    } else if state.walkthroughStep == 2 {
+                        scrollProxy.scrollTo("dailyChallengeSection", anchor: .top)
+                    }
+                }
+                }
             }
         }
         .onAppear {
@@ -476,7 +491,7 @@ private struct FloatingAboveTipView<T: Tip>: View {
 
     var body: some View {
         TipView(tip, arrowEdge: .bottom)
-            .tipBackground(Color(red: 36 / 255, green: 34 / 255, blue: 62 / 255))
+            .tipBackground(StamerleeTheme.tipPurpleDark)
             .environment(\.colorScheme, .dark)
             .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
             .fixedSize(horizontal: false, vertical: true)
@@ -496,6 +511,35 @@ private struct FloatingAboveTipView<T: Tip>: View {
                 }
             )
             .offset(y: -(tipHeight + 8))
+    }
+}
+
+private struct FloatingBelowTipView<T: Tip>: View {
+    let tip: T
+    @State private var tipHeight: CGFloat = 112
+
+    var body: some View {
+        TipView(tip, arrowEdge: .top)
+            .tipBackground(StamerleeTheme.tipPurpleDark)
+            .environment(\.colorScheme, .dark)
+            .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear {
+                            if geo.size.height > 10 {
+                                tipHeight = geo.size.height
+                            }
+                        }
+                        .onChange(of: geo.size.height) { _, newHeight in
+                            if newHeight > 10 {
+                                tipHeight = newHeight
+                            }
+                        }
+                }
+            )
+            .offset(y: tipHeight + 8)
     }
 }
 

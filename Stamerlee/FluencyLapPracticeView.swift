@@ -28,10 +28,7 @@ public struct FluencyLapPracticeView: View {
                         subtitle: "Great job completing your fluency lap session!",
                         affirmation: "You did great today!!",
                         onDone: {
-                            state.hasCompletedFluencyLap = true
-                            DailyChallengeWalkthroughTip().invalidate(reason: .actionPerformed)
-                            PictureDescriptionWalkthroughTip.hasCompletedDailyChallenge = true
-                            state.recordPracticeActivity()
+                            state.completeFluencyLap()
                             state.navigate(to: .homeDashboard, forward: false)
                         }
                     )
@@ -58,6 +55,7 @@ public struct FluencyLapPracticeView: View {
                         if completedCount > state.fluencyLapPersonalBest {
                             state.fluencyLapPersonalBest = completedCount
                         }
+                        state.completeFluencyLap()
                         showAnalysis = true
                     },
                     onWordsCompletedCount: { count in
