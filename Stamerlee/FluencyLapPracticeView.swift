@@ -1,5 +1,4 @@
 import SwiftUI
-import TipKit
 
 public struct FluencyLapPracticeView: View {
     @Bindable public var state: AppState
@@ -30,6 +29,8 @@ public struct FluencyLapPracticeView: View {
                         affirmation: "You did great today!!",
                         onDone: {
                             state.hasCompletedFluencyLap = true
+                            DailyChallengeWalkthroughTip().invalidate(reason: .actionPerformed)
+                            PictureDescriptionWalkthroughTip.hasCompletedDailyChallenge = true
                             state.recordPracticeActivity()
                             state.navigate(to: .homeDashboard, forward: false)
                         }
@@ -187,7 +188,6 @@ public struct SpeakPracticeScreen: View {
     @State private var failedAttemptsForCurrentWord: Int = 0
     @State private var alignmentFeedback: String?
     @State private var isCheckingAlignment = false
-    private let practiceTip = PracticeWalkthroughTip()
 
     public init(
         prompts: [String],
@@ -429,11 +429,8 @@ public struct SpeakPracticeScreen: View {
 
     private var microphoneControl: some View {
         UniversalMicrophoneButton(isListening: isListening, disabled: false) {
-            practiceTip.invalidate(reason: .actionPerformed)
-            DailyChallengeWalkthroughTip.hasPracticed = true
             toggleListening()
         }
-        .popoverTip(practiceTip, arrowEdge: .bottom)
     }
 
     private func toggleListening() {

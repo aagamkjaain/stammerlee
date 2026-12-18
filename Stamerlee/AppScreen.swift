@@ -484,6 +484,9 @@ public final class AppState {
         lastPracticeDateKey = nil
         UserDefaults.standard.removeObject(forKey: "stamerlee_streak_days")
         UserDefaults.standard.removeObject(forKey: "stamerlee_last_practice_day")
+        DailyChallengeWalkthroughTip.hasCompletedProlonged = false
+        PictureDescriptionWalkthroughTip.hasCompletedDailyChallenge = false
+        BeatBuddyWalkthroughTip.hasCompletedPictureDescription = false
         try? Tips.resetDatastore()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         navigate(to: .welcome, forward: false)
@@ -576,6 +579,8 @@ public final class AppState {
             hasReceivedProlongedEasyScore = true
             prolongedEasyScore = score
         }
+        ExercisesWalkthroughTip().invalidate(reason: .actionPerformed)
+        DailyChallengeWalkthroughTip.hasCompletedProlonged = true
         recordPracticeActivity()
     }
 
@@ -584,6 +589,8 @@ public final class AppState {
         hasCompletedPictureDescription = true
         hasAttemptedPictureDescription = true
         completedPictureDescriptionDifficulties.insert("Completed")
+        PictureDescriptionWalkthroughTip().invalidate(reason: .actionPerformed)
+        BeatBuddyWalkthroughTip.hasCompletedPictureDescription = true
         recordPracticeActivity()
         prefetchedPictureDescription = nil
         pictureDescriptionPrefetchTask?.cancel()
@@ -597,6 +604,7 @@ public final class AppState {
 
     public func completeBeatBuddy() {
         hasCompletedBeatBuddy = true
+        BeatBuddyWalkthroughTip().invalidate(reason: .actionPerformed)
         recordPracticeActivity()
     }
 
@@ -1159,16 +1167,34 @@ public final class SpeechAudioRecorder {
     }
 }
 
-// MARK: - TipKit Walkthrough (Exercises -> Practice -> Daily Challenge)
+// MARK: - TipKit Walkthrough (Prolonged Speech -> Daily Challenge -> Picture Description -> Beat Buddy)
+public enum TipKitBootstrap {
+    private static var isConfigured = false
+
+    @MainActor
+    public static func configureIfNeeded() {
+        guard !isConfigured else { return }
+        isConfigured = true
+        // Reset before configure so TipKit's disk datastore always starts in sync
+        // with AppState's in-memory exercise completion flags on each app launch.
+        try? Tips.resetDatastore()
+        try? Tips.configure([
+            .displayFrequency(.immediate),
+            .datastoreLocation(.applicationDefault)
+        ])
+    }
+}
+
 public struct ExercisesWalkthroughTip: Tip {
+    public var id: String { "v4.prolonged" }
     public init() {}
 
     public var title: Text {
-        Text("1. Start with Exercises")
+        Text("1. Start with Prolonged Speech")
     }
 
     public var message: Text? {
-        Text("Begin with Prolonged Speech to practice slow, steady starts and unlock the next exercises.")
+        Text("Practice easing slowly into each word to unlock the next exercises.")
     }
 
     public var image: Image? {
@@ -1176,41 +1202,20 @@ public struct ExercisesWalkthroughTip: Tip {
     }
 }
 
-public struct PracticeWalkthroughTip: Tip {
-    @Parameter
-    public static var hasStartedExercise: Bool = false
-
-    public init() {}
-
-    public var title: Text {
-        Text("2. Tap the Mic & Practice")
-    }
-
-    public var message: Text? {
-        Text("Tap the microphone, speak slowly into the opening sound, and finish to build your daily streak.")
-    }
-
-    public var image: Image? {
-        Image(systemName: "mic.fill")
-    }
-
-    public var rules: [Rule] {
-        #Rule(Self.$hasStartedExercise) { $0 == true }
-    }
-}
-
 public struct DailyChallengeWalkthroughTip: Tip {
+    public var id: String { "v4.dailyChallenge" }
+
     @Parameter
-    public static var hasPracticed: Bool = false
+    public static var hasCompletedProlonged: Bool = false
 
     public init() {}
 
     public var title: Text {
-        Text("3. Try the Daily Challenge")
+        Text("2. Try the Daily Challenge")
     }
 
     public var message: Text? {
-        Text("Take a 60-second Fluency Lap anytime to test your pace and keep your streak alive.")
+        Text("Great job on Prolonged Speech! Take a 60-second Fluency Lap to build your streak.")
     }
 
     public var image: Image? {
@@ -1218,7 +1223,57 @@ public struct DailyChallengeWalkthroughTip: Tip {
     }
 
     public var rules: [Rule] {
-        #Rule(Self.$hasPracticed) { $0 == true }
+        #Rule(Self.$hasCompletedProlonged) { $0 == true }
+    }
+}
+
+public struct PictureDescriptionWalkthroughTip: Tip {
+    public var id: String { "v4.pictureDescription" }
+
+    @Parameter
+    public static var hasCompletedDailyChallenge: Bool = false
+
+    public init() {}
+
+    public var title: Text {
+        Text("3. Describe a Picture")
+    }
+
+    public var message: Text? {
+        Text("Next, describe real scenes and answer follow-up questions while we detect any stuttered words.")
+    }
+
+    public var image: Image? {
+        Image(systemName: "photo.fill")
+    }
+
+    public var rules: [Rule] {
+        #Rule(Self.$hasCompletedDailyChallenge) { $0 == true }
+    }
+}
+
+public struct BeatBuddyWalkthroughTip: Tip {
+    public var id: String { "v4.beatBuddy" }
+
+    @Parameter
+    public static var hasCompletedPictureDescription: Bool = false
+
+    public init() {}
+
+    public var title: Text {
+        Text("4. Practice with Beat Buddy")
+    }
+
+    public var message: Text? {
+        Text("Revisit the words you stuttered on to a steady metronome beat.")
+    }
+
+    public var image: Image? {
+        Image(systemName: "metronome.fill")
+    }
+
+    public var rules: [Rule] {
+        #Rule(Self.$hasCompletedPictureDescription) { $0 == true }
     }
 }
 

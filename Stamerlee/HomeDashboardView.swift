@@ -14,6 +14,8 @@ public struct HomeDashboardView: View {
     @State private var cardsAppeared: Bool = true
     private let exercisesTip = ExercisesWalkthroughTip()
     private let dailyChallengeTip = DailyChallengeWalkthroughTip()
+    private let pictureDescriptionTip = PictureDescriptionWalkthroughTip()
+    private let beatBuddyTip = BeatBuddyWalkthroughTip()
     
     public init(state: AppState) {
         self.state = state
@@ -62,7 +64,10 @@ public struct HomeDashboardView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         // Fluency Lap Card
                         fluencyLapCard
-                            .popoverTip(dailyChallengeTip, arrowEdge: .top)
+                            .overlay(alignment: .top) {
+                                FloatingAboveTipView(tip: dailyChallengeTip)
+                            }
+                            .zIndex(10)
                             .offset(y: cardsAppeared ? 0 : 36)
                             .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                             .opacity(cardsAppeared ? 1 : 0)
@@ -84,16 +89,17 @@ public struct HomeDashboardView: View {
                                 isLocked: !state.isProlongedSpeechUnlocked,
                                 iconName: "IconProlongedSpeech"
                             ) {
-                                exercisesTip.invalidate(reason: .actionPerformed)
-                                PracticeWalkthroughTip.hasStartedExercise = true
                                 state.navigate(
                                     to: state.hasSeenProlongedSpeechIntro
                                         ? .prolongedSpeechDifficulty
                                         : .prolongedSpeechIntro
                                 )
                             }
-                            .popoverTip(exercisesTip, arrowEdge: .top)
-                            
+                            .overlay(alignment: .top) {
+                                FloatingAboveTipView(tip: exercisesTip)
+                            }
+                            .zIndex(21)
+
                             // 2. Picture Description (Level 2 - Unlocks after Prolonged Speech)
                             exerciseRow(
                                 title: "Picture Description",
@@ -107,6 +113,10 @@ public struct HomeDashboardView: View {
                                         : .pictureDescriptionIntro
                                 )
                             }
+                            .overlay(alignment: .top) {
+                                FloatingAboveTipView(tip: pictureDescriptionTip)
+                            }
+                            .zIndex(22)
                             
                             // 3. Dial Scene (Level 4 - Unlocks after Beat Buddy)
                             exerciseRow(
@@ -136,6 +146,7 @@ public struct HomeDashboardView: View {
                                 )
                             }
                         }
+                        .zIndex(20)
                         .offset(y: cardsAppeared ? 0 : 40)
                         .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                         .opacity(cardsAppeared ? 1 : 0)
@@ -163,7 +174,12 @@ public struct HomeDashboardView: View {
                                         : .beatBuddyIntro
                                 )
                             }
+                            .overlay(alignment: .top) {
+                                FloatingAboveTipView(tip: beatBuddyTip)
+                            }
+                            .zIndex(20)
                         }
+                        .zIndex(30)
                         .offset(y: cardsAppeared ? 0 : 44)
                         .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                         .opacity(cardsAppeared ? 1 : 0)
@@ -177,9 +193,12 @@ public struct HomeDashboardView: View {
                     .padding(.bottom, 36)
                 }
                 .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                .zIndex(20)
             }
         }
         .onAppear {
+            TipKitBootstrap.configureIfNeeded()
             cardsAppeared = true
             state.prefetchUnlockedProlongedLevels()
             state.prefetchNarrationQuestion()
@@ -450,6 +469,35 @@ private struct ExerciseRowCard: View {
 
 
 
+
+private struct FloatingAboveTipView<T: Tip>: View {
+    let tip: T
+    @State private var tipHeight: CGFloat = 112
+
+    var body: some View {
+        TipView(tip, arrowEdge: .bottom)
+            .tipBackground(Color(red: 36 / 255, green: 34 / 255, blue: 62 / 255))
+            .environment(\.colorScheme, .dark)
+            .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear {
+                            if geo.size.height > 10 {
+                                tipHeight = geo.size.height
+                            }
+                        }
+                        .onChange(of: geo.size.height) { _, newHeight in
+                            if newHeight > 10 {
+                                tipHeight = newHeight
+                            }
+                        }
+                }
+            )
+            .offset(y: -(tipHeight + 8))
+    }
+}
 
 public struct DashboardTabView: View {
     @Bindable public var state: AppState

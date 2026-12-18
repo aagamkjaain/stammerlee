@@ -4,10 +4,7 @@ import TipKit
 @main
 struct StamerleeApp: App {
     init() {
-        try? Tips.configure([
-            .displayFrequency(.immediate),
-            .datastoreLocation(.applicationDefault)
-        ])
+        TipKitBootstrap.configureIfNeeded()
     }
 
     var body: some Scene {
