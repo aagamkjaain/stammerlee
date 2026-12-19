@@ -486,7 +486,6 @@ public final class AppState {
         UserDefaults.standard.removeObject(forKey: "stamerlee_streak_days")
         UserDefaults.standard.removeObject(forKey: "stamerlee_last_practice_day")
         walkthroughStep = 1
-        WalkthroughProgress.step = 1
         try? Tips.resetDatastore()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         navigate(to: .welcome, forward: false)
@@ -574,13 +573,11 @@ public final class AppState {
     public func advanceWalkthrough(afterCompleting completedStep: Int) {
         if walkthroughStep == completedStep {
             walkthroughStep = completedStep + 1
-            WalkthroughProgress.step = walkthroughStep
         }
     }
 
     public func completeFluencyLap() {
         hasCompletedFluencyLap = true
-        DailyChallengeWalkthroughTip().invalidate(reason: .actionPerformed)
         advanceWalkthrough(afterCompleting: 2)
         recordPracticeActivity()
     }
@@ -593,7 +590,6 @@ public final class AppState {
             hasReceivedProlongedEasyScore = true
             prolongedEasyScore = score
         }
-        ExercisesWalkthroughTip().invalidate(reason: .actionPerformed)
         advanceWalkthrough(afterCompleting: 1)
         recordPracticeActivity()
     }
@@ -603,7 +599,6 @@ public final class AppState {
         hasCompletedPictureDescription = true
         hasAttemptedPictureDescription = true
         completedPictureDescriptionDifficulties.insert("Completed")
-        PictureDescriptionWalkthroughTip().invalidate(reason: .actionPerformed)
         advanceWalkthrough(afterCompleting: 3)
         recordPracticeActivity()
         prefetchedPictureDescription = nil
@@ -618,14 +613,21 @@ public final class AppState {
 
     public func completeBeatBuddy() {
         hasCompletedBeatBuddy = true
-        BeatBuddyWalkthroughTip().invalidate(reason: .actionPerformed)
         advanceWalkthrough(afterCompleting: 4)
+        recordPracticeActivity()
+    }
+
+    public func completeDialScene() {
+        hasAttemptedDialScene = true
+        hasCompletedDialScene = true
+        advanceWalkthrough(afterCompleting: 5)
         recordPracticeActivity()
     }
 
     @MainActor
     public func completeNarration() {
         completedNarrationDifficulties.insert("Completed")
+        advanceWalkthrough(afterCompleting: 6)
         recordPracticeActivity()
         prefetchedNarrationQuestion = nil
         narrationPrefetchTask?.cancel()
@@ -1197,17 +1199,11 @@ public enum TipKitBootstrap {
             .displayFrequency(.immediate),
             .datastoreLocation(.applicationDefault)
         ])
-        WalkthroughProgress.step = 1
     }
 }
 
-public enum WalkthroughProgress {
-    @Parameter
-    public static var step: Int = 1
-}
-
 public struct ExercisesWalkthroughTip: Tip {
-    public var id: String { "v5.prolonged" }
+    public var id: String { "v6.prolonged" }
     public init() {}
 
     public var title: Text {
@@ -1217,14 +1213,10 @@ public struct ExercisesWalkthroughTip: Tip {
     public var message: Text? {
         Text("Practice easing slowly into each word to unlock the next exercises.")
     }
-
-    public var rules: [Rule] {
-        #Rule(WalkthroughProgress.$step) { $0 == 1 }
-    }
 }
 
 public struct DailyChallengeWalkthroughTip: Tip {
-    public var id: String { "v5.dailyChallenge" }
+    public var id: String { "v6.dailyChallenge" }
     public init() {}
 
     public var title: Text {
@@ -1234,14 +1226,10 @@ public struct DailyChallengeWalkthroughTip: Tip {
     public var message: Text? {
         Text("Great job on Prolonged Speech! Take a 60-second Fluency Lap to build your streak.")
     }
-
-    public var rules: [Rule] {
-        #Rule(WalkthroughProgress.$step) { $0 == 2 }
-    }
 }
 
 public struct PictureDescriptionWalkthroughTip: Tip {
-    public var id: String { "v5.pictureDescription" }
+    public var id: String { "v6.pictureDescription" }
     public init() {}
 
     public var title: Text {
@@ -1251,14 +1239,10 @@ public struct PictureDescriptionWalkthroughTip: Tip {
     public var message: Text? {
         Text("Next, describe real scenes and answer follow-up questions while we detect any stuttered words.")
     }
-
-    public var rules: [Rule] {
-        #Rule(WalkthroughProgress.$step) { $0 == 3 }
-    }
 }
 
 public struct BeatBuddyWalkthroughTip: Tip {
-    public var id: String { "v5.beatBuddy" }
+    public var id: String { "v6.beatBuddy" }
     public init() {}
 
     public var title: Text {
@@ -1268,9 +1252,31 @@ public struct BeatBuddyWalkthroughTip: Tip {
     public var message: Text? {
         Text("Revisit the words you stuttered on to a steady metronome beat.")
     }
+}
 
-    public var rules: [Rule] {
-        #Rule(WalkthroughProgress.$step) { $0 == 4 }
+public struct DialSceneWalkthroughTip: Tip {
+    public var id: String { "v6.dialScene" }
+    public init() {}
+
+    public var title: Text {
+        Text("5. Try Dial Scene")
+    }
+
+    public var message: Text? {
+        Text("Practice real-life phone call scenarios with an interactive partner.")
+    }
+}
+
+public struct NarrationWalkthroughTip: Tip {
+    public var id: String { "v6.narration" }
+    public init() {}
+
+    public var title: Text {
+        Text("6. Mirror Narration")
+    }
+
+    public var message: Text? {
+        Text("Finish your walkthrough by speaking freely on a topic in front of the mirror.")
     }
 }
 

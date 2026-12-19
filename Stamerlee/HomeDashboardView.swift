@@ -16,6 +16,8 @@ public struct HomeDashboardView: View {
     private let dailyChallengeTip = DailyChallengeWalkthroughTip()
     private let pictureDescriptionTip = PictureDescriptionWalkthroughTip()
     private let beatBuddyTip = BeatBuddyWalkthroughTip()
+    private let dialSceneTip = DialSceneWalkthroughTip()
+    private let narrationTip = NarrationWalkthroughTip()
     
     public init(state: AppState) {
         self.state = state
@@ -67,122 +69,145 @@ public struct HomeDashboardView: View {
                             fluencyLapCard
                                 .id("dailyChallengeSection")
                                 .overlay(alignment: .bottom) {
-                                    FloatingBelowTipView(tip: dailyChallengeTip)
+                                    if state.walkthroughStep == 2 {
+                                        FloatingBelowTipView(tip: dailyChallengeTip)
+                                    }
                                 }
                                 .zIndex(state.walkthroughStep == 2 ? 60 : 10)
                                 .offset(y: cardsAppeared ? 0 : 36)
+                                .scaleEffect(cardsAppeared ? 1.0 : 0.94)
+                                .opacity(cardsAppeared ? 1 : 0)
+                                .animation(
+                                    .spring(response: 0.52, dampingFraction: 0.65).delay(0.04),
+                                    value: cardsAppeared
+                                )
+                        
+                            // Exercises Section
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Exercises")
+                                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                                    .foregroundStyle(StamerleeTheme.textPrimaryDark)
+                                
+                                // 1. Prolonged Speech (UNLOCKED from start - Level 1)
+                                exerciseRow(
+                                    title: "Prolonged Speech",
+                                    subtitle: "Gently stretch sounds while speaking slowly.",
+                                    isLocked: !state.isProlongedSpeechUnlocked,
+                                    iconName: "IconProlongedSpeech"
+                                ) {
+                                    state.navigate(
+                                        to: state.hasSeenProlongedSpeechIntro
+                                            ? .prolongedSpeechDifficulty
+                                            : .prolongedSpeechIntro
+                                    )
+                                }
+                                .overlay(alignment: .top) {
+                                    if state.walkthroughStep == 1 {
+                                        FloatingAboveTipView(tip: exercisesTip)
+                                    }
+                                }
+                                .zIndex(state.walkthroughStep == 1 ? 50 : 1)
+
+                                // 2. Picture Description (Level 2 - Unlocks after Prolonged Speech)
+                                exerciseRow(
+                                    title: "Picture Description",
+                                    subtitle: "Practice by describing pictures in detail",
+                                    isLocked: !state.isPictureDescriptionUnlocked,
+                                    iconName: "IconPictureDesc"
+                                ) {
+                                    state.navigate(
+                                        to: state.hasSeenPictureDescriptionIntro
+                                            ? .pictureDescriptionPractice
+                                            : .pictureDescriptionIntro
+                                    )
+                                }
+                                .id("pictureDescSection")
+                                .overlay(alignment: .top) {
+                                    if state.walkthroughStep == 3 {
+                                        FloatingAboveTipView(tip: pictureDescriptionTip)
+                                    }
+                                }
+                                .zIndex(state.walkthroughStep == 3 ? 50 : 2)
+                                
+                                // 3. Dial Scene (Level 4 - Unlocks after Beat Buddy)
+                                exerciseRow(
+                                    title: "Dial Scene",
+                                    subtitle: "Mimic speaking in different scenarios through interactive phone calls",
+                                    isLocked: !state.isDialSceneUnlocked,
+                                    iconName: "IconDialScene"
+                                ) {
+                                    state.navigate(
+                                        to: state.hasSeenDialSceneIntro
+                                            ? .dialScene
+                                            : .dialSceneIntro
+                                    )
+                                }
+                                .id("dialSceneSection")
+                                .overlay(alignment: .top) {
+                                    if state.walkthroughStep == 5 {
+                                        FloatingAboveTipView(tip: dialSceneTip)
+                                    }
+                                }
+                                .zIndex(state.walkthroughStep == 5 ? 50 : 3)
+                                
+                                // 4. Narration (Level 5 - Unlocks after Dial Scene)
+                                exerciseRow(
+                                    title: "Narration",
+                                    subtitle: "Speak about different topics infront of the mirror",
+                                    isLocked: !state.isNarrationUnlocked,
+                                    iconName: "IconMirrorNarration"
+                                ) {
+                                    state.navigate(
+                                        to: state.hasSeenNarrationIntro
+                                            ? .narrationPractice
+                                            : .narrationIntro
+                                    )
+                                }
+                                .id("narrationSection")
+                                .overlay(alignment: .top) {
+                                    if state.walkthroughStep == 6 {
+                                        FloatingAboveTipView(tip: narrationTip)
+                                    }
+                                }
+                                .zIndex(state.walkthroughStep == 6 ? 50 : 4)
+                            }
+                            .zIndex([1, 3, 5, 6].contains(state.walkthroughStep) ? 60 : 20)
+                            .offset(y: cardsAppeared ? 0 : 40)
                             .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                             .opacity(cardsAppeared ? 1 : 0)
                             .animation(
-                                .spring(response: 0.52, dampingFraction: 0.65).delay(0.04),
+                                .spring(response: 0.54, dampingFraction: 0.67).delay(0.08),
                                 value: cardsAppeared
                             )
-                        
-                        // Exercises Section
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Exercises")
-                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                                .foregroundStyle(StamerleeTheme.textPrimaryDark)
                             
-                            // 1. Prolonged Speech (UNLOCKED from start - Level 1)
-                            exerciseRow(
-                                title: "Prolonged Speech",
-                                subtitle: "Gently stretch sounds while speaking slowly.",
-                                isLocked: !state.isProlongedSpeechUnlocked,
-                                iconName: "IconProlongedSpeech"
-                            ) {
-                                state.navigate(
-                                    to: state.hasSeenProlongedSpeechIntro
-                                        ? .prolongedSpeechDifficulty
-                                        : .prolongedSpeechIntro
-                                )
+                            // Practice Section
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Practice")
+                                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                                    .foregroundStyle(StamerleeTheme.textPrimaryDark)
+                                
+                                // Beat Buddy (Level 3 - Unlocks after Picture Description)
+                                exerciseRow(
+                                    title: "Beat Buddy",
+                                    subtitle: "Build your pace by speaking at every beat",
+                                    isLocked: !state.isBeatBuddyUnlocked,
+                                    iconName: "BeatBuddyLogo"
+                                ) {
+                                    state.navigate(
+                                        to: state.hasSeenBeatBuddyIntro
+                                            ? .beatBuddyBPM
+                                            : .beatBuddyIntro
+                                    )
+                                }
+                                .id("beatBuddySection")
+                                .overlay(alignment: .top) {
+                                    if state.walkthroughStep == 4 {
+                                        FloatingAboveTipView(tip: beatBuddyTip)
+                                    }
+                                }
+                                .zIndex(50)
                             }
-                            .overlay(alignment: .top) {
-                                FloatingAboveTipView(tip: exercisesTip)
-                            }
-                            .zIndex(21)
-
-                            // 2. Picture Description (Level 2 - Unlocks after Prolonged Speech)
-                            exerciseRow(
-                                title: "Picture Description",
-                                subtitle: "Practice by describing pictures in detail",
-                                isLocked: !state.isPictureDescriptionUnlocked,
-                                iconName: "IconPictureDesc"
-                            ) {
-                                state.navigate(
-                                    to: state.hasSeenPictureDescriptionIntro
-                                        ? .pictureDescriptionPractice
-                                        : .pictureDescriptionIntro
-                                )
-                            }
-                            .overlay(alignment: .top) {
-                                FloatingAboveTipView(tip: pictureDescriptionTip)
-                            }
-                            .zIndex(22)
-                            
-                            // 3. Dial Scene (Level 4 - Unlocks after Beat Buddy)
-                            exerciseRow(
-                                title: "Dial Scene",
-                                subtitle: "Mimic speaking in different scenarios through interactive phone calls",
-                                isLocked: !state.isDialSceneUnlocked,
-                                iconName: "IconDialScene"
-                            ) {
-                                state.navigate(
-                                    to: state.hasSeenDialSceneIntro
-                                        ? .dialScene
-                                        : .dialSceneIntro
-                                )
-                            }
-                            
-                            // 4. Narration (Level 5 - Unlocks after Dial Scene)
-                            exerciseRow(
-                                title: "Narration",
-                                subtitle: "Speak about different topics infront of the mirror",
-                                isLocked: !state.isNarrationUnlocked,
-                                iconName: "IconMirrorNarration"
-                            ) {
-                                state.navigate(
-                                    to: state.hasSeenNarrationIntro
-                                        ? .narrationPractice
-                                        : .narrationIntro
-                                )
-                            }
-                        }
-                        .zIndex(20)
-                        .offset(y: cardsAppeared ? 0 : 40)
-                        .scaleEffect(cardsAppeared ? 1.0 : 0.94)
-                        .opacity(cardsAppeared ? 1 : 0)
-                        .animation(
-                            .spring(response: 0.54, dampingFraction: 0.67).delay(0.08),
-                            value: cardsAppeared
-                        )
-                        
-                        // Practice Section
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Practice")
-                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                                .foregroundStyle(StamerleeTheme.textPrimaryDark)
-                            
-                            // Beat Buddy (Level 3 - Unlocks after Picture Description)
-                            exerciseRow(
-                                title: "Beat Buddy",
-                                subtitle: "Build your pace by speaking at every beat",
-                                isLocked: !state.isBeatBuddyUnlocked,
-                                iconName: "BeatBuddyLogo"
-                            ) {
-                                state.navigate(
-                                    to: state.hasSeenBeatBuddyIntro
-                                        ? .beatBuddyBPM
-                                        : .beatBuddyIntro
-                                )
-                            }
-                            .id("beatBuddySection")
-                            .overlay(alignment: .top) {
-                                FloatingAboveTipView(tip: beatBuddyTip)
-                            }
-                            .zIndex(20)
-                        }
-                        .zIndex(30)
+                            .zIndex(state.walkthroughStep == 4 ? 60 : 30)
                         .offset(y: cardsAppeared ? 0 : 44)
                         .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                         .opacity(cardsAppeared ? 1 : 0)
@@ -199,14 +224,21 @@ public struct HomeDashboardView: View {
                 .scrollClipDisabled()
                 .zIndex(20)
                 .onAppear {
-                    if state.walkthroughStep == 4 {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            withAnimation(.easeInOut(duration: 0.35)) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        withAnimation(.easeInOut(duration: 0.35)) {
+                            switch state.walkthroughStep {
+                            case 2:
+                                scrollProxy.scrollTo("dailyChallengeSection", anchor: .top)
+                            case 4:
                                 scrollProxy.scrollTo("beatBuddySection", anchor: .bottom)
+                            case 5:
+                                scrollProxy.scrollTo("dialSceneSection", anchor: .center)
+                            case 6:
+                                scrollProxy.scrollTo("narrationSection", anchor: .bottom)
+                            default:
+                                break
                             }
                         }
-                    } else if state.walkthroughStep == 2 {
-                        scrollProxy.scrollTo("dailyChallengeSection", anchor: .top)
                     }
                 }
                 }

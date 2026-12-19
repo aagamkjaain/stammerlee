@@ -1552,9 +1552,7 @@ public struct DialSceneView: View {
                     if engine.userTurnCount >= 1 {
                         PrimaryActionButton(title: "Finish") {
                             engine.stopAllAudio()
-                            state.hasAttemptedDialScene = true
-                            state.hasCompletedDialScene = true
-                            state.recordPracticeActivity()
+                            state.completeDialScene()
                             stage = .analysis
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
