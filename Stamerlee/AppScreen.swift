@@ -889,6 +889,14 @@ public final class AppState {
         }
         return newlyExtracted
     }
+
+    /// Computes a 0.0–10.0 fluency ("smooth") score from stuttered words / total words spoken.
+    public static func smoothScore(stutteredWordCount: Int, totalWordsSpoken: Int) -> Double {
+        guard totalWordsSpoken > 0 else { return 0.0 }
+        let ratio = Double(stutteredWordCount) / Double(totalWordsSpoken)
+        let raw = (1.0 - min(1.0, max(0.0, ratio))) * 10.0
+        return (raw * 10.0).rounded() / 10.0
+    }
 }
 
 // MARK: - Stutter Detection Client (from dataset/ios/StutterDetectorClient.swift)

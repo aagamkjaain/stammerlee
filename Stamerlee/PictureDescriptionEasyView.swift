@@ -240,6 +240,7 @@ public struct PictureDescriptionEasyView: View {
             isAnalyzingSpeech = true
             var allSessionWords: [String] = []
             var seenWords = Set<String>()
+            var totalWordsSpoken = 0
             var totalEvents = 0
             var anySucceeded = false
 
@@ -247,6 +248,7 @@ public struct PictureDescriptionEasyView: View {
                 if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: url) {
                     anySucceeded = true
                     totalEvents += result.summary.stutterEvents
+                    totalWordsSpoken += result.transcript.count
                     let newWords = state.recordDetectedStutterWords(from: result)
                     for word in newWords {
                         let key = word.lowercased()
@@ -262,10 +264,13 @@ public struct PictureDescriptionEasyView: View {
 
             if anySucceeded {
                 detectedWordsInSession = allSessionWords
-                let calculated = max(4.0, min(9.8, 9.6 - Double(totalEvents) * 0.4))
-                computedScoreText = String(format: "%.1f", calculated)
+                let smooth = AppState.smoothScore(
+                    stutteredWordCount: allSessionWords.count,
+                    totalWordsSpoken: totalWordsSpoken
+                )
+                computedScoreText = String(format: "%.1f", smooth)
                 if !allSessionWords.isEmpty {
-                    speechAnalysisSubtitle = "Stuttered words detected (added to BeatBuddy):"
+                    speechAnalysisSubtitle = "Stuttered words (\(allSessionWords.count)/\(max(totalWordsSpoken, allSessionWords.count)) words) added to BeatBuddy:"
                 } else {
                     speechAnalysisSubtitle = "No stutters detected (\(totalEvents) events). Great fluency!"
                 }

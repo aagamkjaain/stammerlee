@@ -12,6 +12,8 @@ public struct NarrationPracticeView: View {
     @State private var isListening = false
     @State private var isAnalyzingSpeech = false
     @State private var recordedAudioURL: URL?
+    @State private var detectedWordsInSession: [String] = []
+    @State private var computedScoreText: String?
     @State private var speechAnalysisSubtitle: String?
     @State private var audioRecorder = SpeechAudioRecorder()
     @State private var generatedQuestion: String?
@@ -181,9 +183,11 @@ public struct NarrationPracticeView: View {
 
     private var analysisView: some View {
         ExerciseAnalysisSkeletonView(
-            scoreText: scoreText,
+            scoreText: computedScoreText ?? scoreText,
             maxScoreText: "/ 10",
             subtitle: speechAnalysisSubtitle ?? "Great job completing your narration session!",
+            wordsList: detectedWordsInSession,
+            selectedWords: $state.beatBuddySelectedWords,
             onDone: {
                 state.navigate(to: .homeDashboard)
             }
@@ -223,8 +227,15 @@ public struct NarrationPracticeView: View {
             do {
                 let result = try await StutterDetectorClient().analyzeAudio(fileURL: url)
                 let newWords = state.recordDetectedStutterWords(from: result)
+                detectedWordsInSession = newWords
+                let totalWords = result.transcript.count
+                let smooth = AppState.smoothScore(
+                    stutteredWordCount: newWords.count,
+                    totalWordsSpoken: totalWords
+                )
+                computedScoreText = String(format: "%.1f", smooth)
                 if !newWords.isEmpty {
-                    speechAnalysisSubtitle = "Added to BeatBuddy: \(newWords.joined(separator: ", "))"
+                    speechAnalysisSubtitle = "Stuttered words (\(newWords.count)/\(max(totalWords, newWords.count)) words) added to BeatBuddy:"
                 } else {
                     speechAnalysisSubtitle = "No stutters detected (\(result.summary.stutterEvents) events). Great fluency!"
                 }
