@@ -280,6 +280,8 @@ public struct PictureDescriptionEasyView: View {
             isAnalyzingSpeech = false
         }
 
+        let finalScore = Double(computedScoreText ?? scoreText) ?? 8.3
+        state.recordExerciseScore(.pictureDescription, score: finalScore)
         completeCurrentDifficulty()
         withAnimation(.easeInOut(duration: 0.25)) {
             isAnalysisVisible = true

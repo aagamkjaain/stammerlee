@@ -349,6 +349,8 @@ public final class AppState {
     public var hasReceivedProlongedEasyScore: Bool = false
     public var prolongedEasyScore: Double? = nil
     public var prolongedSpeechScores: [String: Double] = [:]
+    public var lastExerciseScores: [String: Double] = [:]
+    public var exerciseScoreHistory: [String: [Double]] = [:]
     public var lastProlongedScore: Double? = nil
     public var lastProlongedFeedback: String? = nil
     public var hasSeenProlongedSpeechIntro: Bool = false
@@ -483,8 +485,12 @@ public final class AppState {
         fluencyLapPersonalBest = 56
         reminderEnabled = false
         lastPracticeDateKey = nil
+        lastExerciseScores.removeAll()
+        exerciseScoreHistory.removeAll()
         UserDefaults.standard.removeObject(forKey: "stamerlee_streak_days")
         UserDefaults.standard.removeObject(forKey: "stamerlee_last_practice_day")
+        UserDefaults.standard.removeObject(forKey: Self.lastScoresKey)
+        UserDefaults.standard.removeObject(forKey: Self.scoreHistoryKey)
         walkthroughStep = 1
         try? Tips.resetDatastore()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
@@ -497,6 +503,8 @@ public final class AppState {
 
     private static let streakDaysKey = "stamerlee_streak_days"
     private static let lastPracticeDayKey = "stamerlee_last_practice_day"
+    private static let lastScoresKey = "stamerlee_last_exercise_scores"
+    private static let scoreHistoryKey = "stamerlee_exercise_score_history"
 
     private static func dayKey(for date: Date) -> String {
         let formatter = DateFormatter()
@@ -521,6 +529,34 @@ public final class AppState {
             currentStreakDays = 0
             UserDefaults.standard.set(0, forKey: Self.streakDaysKey)
         }
+
+        if let savedScores = UserDefaults.standard.dictionary(forKey: Self.lastScoresKey) as? [String: Double] {
+            lastExerciseScores = savedScores
+        }
+        if let savedHistory = UserDefaults.standard.dictionary(forKey: Self.scoreHistoryKey) as? [String: [Double]] {
+            exerciseScoreHistory = savedHistory
+        }
+    }
+
+    public func recordExerciseScore(_ type: ExerciseDetailType, score: Double) {
+        let clamped = (min(10.0, max(0.0, score)) * 10.0).rounded() / 10.0
+        lastExerciseScores[type.rawValue] = clamped
+        var history = exerciseScoreHistory[type.rawValue] ?? []
+        history.append(clamped)
+        if history.count > 20 {
+            history = Array(history.suffix(20))
+        }
+        exerciseScoreHistory[type.rawValue] = history
+        UserDefaults.standard.set(lastExerciseScores, forKey: Self.lastScoresKey)
+        UserDefaults.standard.set(exerciseScoreHistory, forKey: Self.scoreHistoryKey)
+    }
+
+    public func lastScore(for type: ExerciseDetailType) -> Double? {
+        lastExerciseScores[type.rawValue]
+    }
+
+    public func recentScores(for type: ExerciseDetailType) -> [Double] {
+        exerciseScoreHistory[type.rawValue] ?? []
     }
 
     public func recordPracticeActivity() {
@@ -590,6 +626,7 @@ public final class AppState {
             hasReceivedProlongedEasyScore = true
             prolongedEasyScore = score
         }
+        recordExerciseScore(.prolongedSpeech, score: score)
         advanceWalkthrough(afterCompleting: 1)
         recordPracticeActivity()
     }

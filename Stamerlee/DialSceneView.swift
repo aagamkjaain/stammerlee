@@ -1734,6 +1734,8 @@ public struct DialSceneView: View {
         if !outcome.stutteredWords.isEmpty {
             selectedAnalysisWords = state.beatBuddySelectedWords
         }
+        let finalScore = Double(computedScoreText ?? "8.4") ?? 8.4
+        state.recordExerciseScore(.dialScene, score: finalScore)
         isAnalyzingCall = false
         state.completeDialScene()
         stage = .analysis

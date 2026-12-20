@@ -247,6 +247,8 @@ public struct NarrationPracticeView: View {
             isAnalyzingSpeech = false
         }
 
+        let finalScore = Double(computedScoreText ?? scoreText) ?? 9.3
+        state.recordExerciseScore(.narration, score: finalScore)
         state.completeNarration()
         withAnimation(.easeInOut(duration: 0.25)) {
             showAnalysis = true

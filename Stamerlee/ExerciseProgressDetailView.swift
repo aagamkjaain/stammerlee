@@ -21,24 +21,34 @@ public struct ExerciseProgressDetailView: View {
     
     // MARK: - Month & category–aware data
     
-    /// Overall highest score so far across all recorded months in the graph
+    /// Last played score (or highest recorded score) for this exercise
     private var highScore: Double {
-        let allScores: [Double]
-        if exercise == .prolongedSpeech {
-            allScores = (Self.prolongedMonthlyData[prolongedCategory] ?? []).flatMap { $0 }
-        } else {
-            allScores = (Self.exerciseMonthlyData[exercise] ?? []).flatMap { $0 }
+        if let last = state.lastScore(for: exercise) {
+            return last
         }
-        return allScores.max() ?? exercise.defaultHighScore
+        let recent = state.recentScores(for: exercise)
+        if let maxRecent = recent.max() {
+            return maxRecent
+        }
+        return exercise.defaultHighScore
     }
     
-    /// Week scores for the selected month (and category for Prolonged Speech)
+    /// Week scores for the selected month (prefers real recorded session scores)
     private var monthlyScores: [Double] {
         currentMonthScores
     }
     
     /// Look up 4-week scores for the current exercise + month + category
     private var currentMonthScores: [Double] {
+        let recorded = state.recentScores(for: exercise)
+        if !recorded.isEmpty {
+            let tail = Array(recorded.suffix(4))
+            if tail.count == 4 {
+                return tail
+            }
+            let pad = Array(repeating: tail.first ?? 0.0, count: 4 - tail.count)
+            return pad + tail
+        }
         let monthIdx = min(max(selectedMonth - 1, 0), 10)
         if exercise == .prolongedSpeech {
             return Self.prolongedMonthlyData[prolongedCategory]?[monthIdx] ?? [7.0, 7.0, 7.0, 7.0]
