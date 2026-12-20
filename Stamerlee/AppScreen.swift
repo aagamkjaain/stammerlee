@@ -812,13 +812,29 @@ public final class AppState {
             prefetchedFluencyLapWords = nil
         }
 
+        let priorityWords = buildTopStutterAndSimilarWords(limit: 15)
+        let neededRandom = max(10, 30 - priorityWords.count)
+
         let task = Task<[String], Error> {
-            let words = try await ProlongedSpeechAPIService.fetchRandomWords(count: 30)
+            let randomWords = (try? await ProlongedSpeechAPIService.fetchRandomWords(count: neededRandom)) ?? []
+            var combined: [String] = []
+            var seen = Set<String>()
+            for word in priorityWords + randomWords {
+                let key = word.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    combined.append(word)
+                }
+            }
+            if combined.isEmpty {
+                combined = Self.fallbackBeatBuddyPool
+            }
+            let finalWords = Array(combined.prefix(30)).shuffled()
             await MainActor.run {
-                self.prefetchedFluencyLapWords = words
+                self.prefetchedFluencyLapWords = finalWords
                 self.fluencyLapPrefetchTask = nil
             }
-            return words
+            return finalWords
         }
         fluencyLapPrefetchTask = task
     }
@@ -884,11 +900,152 @@ public final class AppState {
         }
 
         if !detectedStutterWords.isEmpty {
-            beatBuddyPracticeWords = detectedStutterWords
-            beatBuddySelectedWords = Set(detectedStutterWords)
+            let prioritized = buildBeatBuddyWords()
+            beatBuddyPracticeWords = prioritized
+            beatBuddySelectedWords = Set(prioritized)
+            prefetchFluencyLapWords(force: true)
         }
         return newlyExtracted
     }
+
+    @MainActor
+    public func recordDifficultWords(_ words: [String]) {
+        var seen = Set<String>(detectedStutterWords.map { $0.lowercased() })
+        var addedAny = false
+        for raw in words {
+            let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            guard !cleaned.isEmpty else { continue }
+            let formatted = cleaned.prefix(1).uppercased() + cleaned.dropFirst().lowercased()
+            let key = formatted.lowercased()
+            if !seen.contains(key) {
+                seen.insert(key)
+                detectedStutterWords.append(formatted)
+                addedAny = true
+            }
+        }
+        if addedAny {
+            let prioritized = buildBeatBuddyWords()
+            beatBuddyPracticeWords = prioritized
+            beatBuddySelectedWords = Set(prioritized)
+            prefetchFluencyLapWords(force: true)
+        }
+    }
+
+    /// Returns Beat Buddy words with detected stuttered/difficult words first,
+    /// filled to at least 10 words using same-initial-sound words (no upper cap).
+    public func buildBeatBuddyWords() -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+
+        for word in detectedStutterWords {
+            let key = word.lowercased()
+            if !seen.contains(key) {
+                seen.insert(key)
+                result.append(word)
+            }
+        }
+
+        if result.count < 10 {
+            let soundMatches = buildTopStutterAndSimilarWords(limit: 20, excludeStuttered: true)
+            for word in soundMatches {
+                guard result.count < 10 else { break }
+                let key = word.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    result.append(word)
+                }
+            }
+        }
+
+        if result.count < 10 {
+            for word in Self.fallbackBeatBuddyPool {
+                guard result.count < 10 else { break }
+                let key = word.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    result.append(word)
+                }
+            }
+        }
+
+        return result
+    }
+
+    /// Builds words prioritized by the initial sounds the user stuttered on most.
+    public func buildTopStutterAndSimilarWords(limit: Int, excludeStuttered: Bool = false) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+
+        if !excludeStuttered {
+            for word in detectedStutterWords {
+                let key = word.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    result.append(word)
+                }
+            }
+        } else {
+            seen = Set(detectedStutterWords.map { $0.lowercased() })
+        }
+
+        var soundCounts: [Character: Int] = [:]
+        for word in detectedStutterWords {
+            if let first = word.lowercased().first(where: { $0.isLetter }) {
+                soundCounts[first, default: 0] += 1
+            }
+        }
+
+        let rankedSounds = soundCounts.sorted { $0.value > $1.value }.map(\.key)
+        for sound in rankedSounds {
+            let candidates = Self.similarSoundWordBank[sound] ?? []
+            for candidate in candidates {
+                guard result.count < limit else { return result }
+                let key = candidate.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    result.append(candidate)
+                }
+            }
+        }
+
+        return Array(result.prefix(limit))
+    }
+
+    private static let fallbackBeatBuddyPool: [String] = [
+        "Water", "University", "Breaking", "Computer", "Morning",
+        "Coffee", "Please", "Breathe", "Gentle", "Together",
+        "Pacing", "Speech", "Natural", "Freedom", "Balance",
+        "Progress", "Connection", "Confidence", "Story", "Clarity"
+    ]
+
+    private static let similarSoundWordBank: [Character: [String]] = [
+        "a": ["Always", "Amazing", "Answer", "Apple", "Arrival", "Articulate", "Attention", "Awkward"],
+        "b": ["Balance", "Beginning", "Belief", "Better", "Breathe", "Bridge", "Bright", "Building"],
+        "c": ["Calmly", "Candle", "Careful", "Center", "Clarity", "Coffee", "Computer", "Courage"],
+        "d": ["Daily", "Dancing", "Decision", "Deliver", "Detail", "Diamond", "Digital", "Distance"],
+        "e": ["Earlier", "Easy", "Effort", "Element", "Emotion", "Energy", "Evening", "Example"],
+        "f": ["Family", "Feeling", "Focus", "Follow", "Forward", "Freedom", "Friendly", "Future"],
+        "g": ["Garden", "Gather", "Gentle", "Genuine", "Giving", "Golden", "Grateful", "Growth"],
+        "h": ["Habit", "Happy", "Harbor", "Harmony", "Healthy", "Helpful", "History", "Horizon"],
+        "i": ["Idea", "Imagine", "Impact", "Improve", "Include", "Insight", "Inspire", "Interest"],
+        "j": ["Jacket", "January", "Jasmine", "Journey", "Joyful", "Justice", "Jumble", "Junior"],
+        "k": ["Keep", "Keynote", "Kindness", "Kitchen", "Kite", "Knowledge", "Keeper", "Kernel"],
+        "l": ["Language", "Lantern", "Laptop", "Laughter", "Learning", "Level", "Listen", "Living"],
+        "m": ["Manage", "Market", "Master", "Meaning", "Memory", "Message", "Moment", "Morning"],
+        "n": ["Natural", "Nature", "Navigate", "Nearby", "Network", "Neutral", "Normal", "Notice"],
+        "o": ["Object", "Observe", "Ocean", "Office", "Openly", "Opinion", "Optimal", "Orange"],
+        "p": ["Pacing", "Paper", "Partner", "Patience", "Pattern", "Peaceful", "People", "Practice"],
+        "q": ["Quality", "Quarter", "Question", "Quickly", "Quiet", "Quietly", "Quota", "Quiver"],
+        "r": ["Rainbow", "Reading", "Ready", "Reason", "Relaxed", "Remember", "Rhythm", "River"],
+        "s": ["Sample", "Silence", "Silver", "Simple", "Smooth", "Speaking", "Steady", "Story"],
+        "t": ["Table", "Target", "Teacher", "Today", "Together", "Tomorrow", "Topic", "Travel"],
+        "u": ["Umbrella", "Understand", "Uniform", "Unique", "United", "University", "Update", "Useful"],
+        "v": ["Valley", "Value", "Variety", "Venture", "Vibrant", "Victory", "Village", "Voice"],
+        "w": ["Walking", "Water", "Weather", "Welcome", "Window", "Winner", "Winter", "Wonder"],
+        "x": ["Xenon", "Xerox", "Xylophone", "Xray", "Extra", "Exact", "Example", "Explore"],
+        "y": ["Yellow", "Yesterday", "Yield", "Younger", "Yourself", "Youthful", "Yonder", "Yearly"],
+        "z": ["Zebra", "Zero", "Zenith", "Zigzag", "Zipper", "Zodiac", "Zombie", "Zone"]
+    ]
 
     /// Computes a 0.0–10.0 fluency ("smooth") score from stuttered words / total words spoken.
     public static func smoothScore(stutteredWordCount: Int, totalWordsSpoken: Int) -> Double {

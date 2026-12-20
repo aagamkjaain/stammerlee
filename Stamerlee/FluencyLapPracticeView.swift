@@ -173,6 +173,7 @@ public struct SpeakPracticeScreen: View {
     let loopPrompts: Bool
     let onWordsCompletedCount: ((Int) -> Void)?
     let onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))?
+    let onPromptSkipped: ((_ index: Int, _ displayPrompt: String) -> Void)?
 
     @State private var currentWordIndex = 0
     @State private var isListening = false
@@ -200,7 +201,8 @@ public struct SpeakPracticeScreen: View {
         onBack: @escaping () -> Void,
         onFinish: @escaping () -> Void,
         onWordsCompletedCount: ((Int) -> Void)? = nil,
-        onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))? = nil
+        onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))? = nil,
+        onPromptSkipped: ((_ index: Int, _ displayPrompt: String) -> Void)? = nil
     ) {
         self.prompts = prompts
         self.smallHeaderPrompts = smallHeaderPrompts
@@ -215,6 +217,7 @@ public struct SpeakPracticeScreen: View {
         self.onFinish = onFinish
         self.onWordsCompletedCount = onWordsCompletedCount
         self.onPromptRecorded = onPromptRecorded
+        self.onPromptSkipped = onPromptSkipped
     }
 
     private var promptCount: Int {
@@ -291,6 +294,7 @@ public struct SpeakPracticeScreen: View {
 
                 if failedAttemptsForCurrentWord >= 4, !isCheckingAlignment {
                     Button {
+                        onPromptSkipped?(currentWordIndex, currentPrompt)
                         withAnimation(.easeInOut(duration: 0.2)) {
                             alignmentFeedback = nil
                             spokenProgress = 0.0

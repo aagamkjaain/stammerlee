@@ -87,6 +87,13 @@ public struct ProlongedPracticeView: View {
                         } catch {
                             return (false, "Alignment server offline — check stutter_api")
                         }
+                    },
+                    onPromptSkipped: { index, _ in
+                        guard index < fetchedPrompts.count else { return }
+                        let words = fetchedPrompts[index].canonical
+                            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                            .filter { !$0.isEmpty }
+                        state.recordDifficultWords(words)
                     }
                 )
             }
