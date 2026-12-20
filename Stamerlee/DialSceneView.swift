@@ -63,6 +63,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     private var recognitionTask: SFSpeechRecognitionTask?
     private var listeningSetupTask: Task<Void, Never>?
     private var replyTask: Task<Void, Never>?
+    private var autoStopSilenceTask: Task<Void, Never>?
+    private var lastTranscriptChangeTime: Date = .distantPast
 
     public override init() {
         super.init()
@@ -115,6 +117,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     public func stopAllAudio() {
         listeningSetupTask?.cancel()
         listeningSetupTask = nil
+        autoStopSilenceTask?.cancel()
+        autoStopSilenceTask = nil
         replyTask?.cancel()
         replyTask = nil
         ttsTask?.cancel()
@@ -183,11 +187,30 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
     }
 
+    public func startListeningWithAutoStop() {
+        startListening()
+        autoStopSilenceTask?.cancel()
+        autoStopSilenceTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled && self.isListening {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled, self.isListening else { break }
+                if !self.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   Date().timeIntervalSince(self.lastTranscriptChangeTime) >= 1.1 {
+                    self.stopListeningAndSend()
+                    break
+                }
+            }
+        }
+    }
+
     public func stopListeningAndSend() {
         guard isListening else { return }
         isListening = false
         listeningSetupTask?.cancel()
         listeningSetupTask = nil
+        autoStopSilenceTask?.cancel()
+        autoStopSilenceTask = nil
 
         // Stop audio engine input and signal endAudio so SFSpeechRecognizer flushes final words
         stopAudioInputOnly()
@@ -367,6 +390,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
                 if !transcript.isEmpty {
                     Task { @MainActor in
                         self.liveTranscript = transcript
+                        self.lastTranscriptChangeTime = Date()
                     }
                 }
             }
@@ -647,7 +671,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 
     private static func initialGreeting(for scenario: String, isIntroDemo: Bool) -> String {
         if isIntroDemo {
-            return "Hi! How are you doing today?"
+            return "Welcome to Dial Scene! You'll practice real-life phone calls with me at your own pace. Are you ready and excited to begin?"
         }
         switch scenario {
         case "Ordering at a Restaurant":
@@ -999,9 +1023,10 @@ public struct DialSceneIntroView: View {
         }
     }
 
-    // MARK: - Step 3: Interactive Call Conversation Demo (Powered by LanguageModelSession + Voice)
+    // MARK: - Step 3: Interactive Intro Demo (Hands-Free: Bot Explains & Listens Automatically)
     private func conversationContent(w: CGFloat, h: CGFloat) -> some View {
-        let isDemoFinished = introEngine.userTurnCount >= 2 && !introEngine.isBotThinking && !introEngine.isListening
+        let isDemoFinished = introEngine.userTurnCount >= 1 && !introEngine.isBotThinking && !introEngine.isListening && !introEngine.isBotSpeaking
+        let hasPermissionIssue = introEngine.statusHint.contains("Settings") || introEngine.statusHint.contains("Microphone unavailable")
 
         return VStack(spacing: 0) {
             Spacer()
@@ -1018,7 +1043,7 @@ public struct DialSceneIntroView: View {
 
                         if introEngine.isListening {
                             chatBubble(
-                                text: introEngine.liveTranscript.isEmpty ? "Listening... speak now" : introEngine.liveTranscript,
+                                text: introEngine.liveTranscript.isEmpty ? "Listening... say yes when you're ready" : introEngine.liveTranscript,
                                 isUser: true
                             )
                             .opacity(0.88)
@@ -1052,39 +1077,45 @@ public struct DialSceneIntroView: View {
 
             Spacer()
 
-            // Dynamic Microphone Prompt & Button or Continue Button (Constant bottom position)
-            if isDemoFinished {
-                VStack(spacing: 16) {
+            VStack(spacing: 14) {
+                if hasPermissionIssue {
                     DialGlassActionButton(title: "Continue") {
                         introEngine.stopAllAudio()
                         goToStep(.wellDone)
                     }
+                    .padding(.horizontal, 24)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 36)
-            } else {
-                VStack(spacing: 0) {
-                    // Universal Purple Glass Microphone Control
-                    UniversalMicrophoneButton(
-                        isListening: introEngine.isListening,
-                        disabled: introEngine.isBotThinking
-                    ) {
-                        introEngine.toggleMicrophone()
-                    }
 
-                    // Instructions cue
-                    Text(micPromptText)
-                        .font(.system(size: 14, weight: .regular, design: .rounded))
-                        .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 16)
-                        .padding(.bottom, 48)
-                }
+                Text(micPromptText)
+                    .font(.system(size: 14, weight: .regular, design: .rounded))
+                    .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
             }
+            .padding(.bottom, 48)
         }
         .onAppear {
             introEngine.startScenario("Quick Demo", isIntroDemo: true)
+        }
+        .onChange(of: introEngine.isBotSpeaking) { wasSpeaking, isSpeaking in
+            if wasSpeaking && !isSpeaking && introEngine.userTurnCount == 0 && !introEngine.isListening && !introEngine.isBotThinking {
+                introEngine.startListeningWithAutoStop()
+            } else if isDemoFinished {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(500))
+                    introEngine.stopAllAudio()
+                    goToStep(.wellDone)
+                }
+            }
+        }
+        .onChange(of: isDemoFinished) { _, finished in
+            if finished {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    introEngine.stopAllAudio()
+                    goToStep(.wellDone)
+                }
+            }
         }
         .onDisappear {
             introEngine.stopAllAudio()
@@ -1092,18 +1123,18 @@ public struct DialSceneIntroView: View {
     }
 
     private var micPromptText: String {
-        if introEngine.isListening {
-            return "Listening... Tap mic when you finish speaking"
+        if introEngine.isBotSpeaking {
+            return "Listen to the caller..."
+        } else if introEngine.isListening {
+            return "Mic is open — say yes when you're ready"
         } else if introEngine.isBotThinking {
             return "Caller is replying..."
-        } else if introEngine.statusHint.contains("Didn't catch") || introEngine.statusHint.contains("Microphone") || introEngine.statusHint.contains("Settings") {
+        } else if introEngine.statusHint.contains("Didn't catch") {
+            return "Didn't catch that — say yes when you're ready"
+        } else if introEngine.statusHint.contains("Microphone") || introEngine.statusHint.contains("Settings") {
             return introEngine.statusHint
-        } else if introEngine.userTurnCount == 0 {
-            return "Tap mic and reply naturally (e.g., \"I'm doing well, thank you!\")"
-        } else if introEngine.userTurnCount == 1 {
-            return "Tap mic and reply (e.g., \"Yes, ready to practice!\")"
         } else {
-            return "Call completed! Good job."
+            return "Starting conversation..."
         }
     }
 
