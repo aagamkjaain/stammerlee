@@ -23,6 +23,8 @@ public struct PictureDescriptionIntroView: View {
     @State private var floatAnim: Bool = false
     @State private var confettiCounter: Int = 0
     @State private var wellDoneBurst: Bool = false
+    @State private var audioRecorder = SpeechAudioRecorder()
+    @State private var demoListenTask: Task<Void, Never>? = nil
 
     // Pure yellow palette for ConfettiSwiftUI celebration particles
     private let yellowConfettiColors: [Color] = [
@@ -233,16 +235,23 @@ public struct PictureDescriptionIntroView: View {
 
             Spacer()
 
-            // Universal Purple Glass Microphone Control
-            UniversalMicrophoneButton(isListening: isListening, disabled: isListening) {
-                triggerSpeak()
-            }
-
-            Text(isListening ? "Listening" : "Tap and hold to speak")
-                .font(.system(size: 13.5, weight: .regular, design: .rounded))
+            Text(isListening ? "Mic is open — describe what you see" : "Starting microphone...")
+                .font(.system(size: 14, weight: .regular, design: .rounded))
                 .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
-                .padding(.top, 14)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
                 .padding(.bottom, 48)
+        }
+        .onAppear {
+            startHandsFreeDemo()
+        }
+        .onDisappear {
+            demoListenTask?.cancel()
+            demoListenTask = nil
+            isListening = false
+            if let url = audioRecorder.stopRecording() {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
     }
 
@@ -480,13 +489,42 @@ public struct PictureDescriptionIntroView: View {
         }
     }
 
-    private func triggerSpeak() {
-        guard !isListening else { return }
+    private func startHandsFreeDemo() {
+        guard !isListening, step == .practice else { return }
+        demoListenTask?.cancel()
         isListening = true
         pulseMic = true
 
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+        demoListenTask = Task { @MainActor in
+            do {
+                _ = try await audioRecorder.startRecording()
+                var hasDetectedSpeech = false
+                var silentTicks = 0
+                let maxTicks = 60
+
+                for _ in 0..<maxTicks {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled, step == .practice else { return }
+                    if let db = audioRecorder.averagePowerDecibels() {
+                        if db > -38.0 {
+                            hasDetectedSpeech = true
+                            silentTicks = 0
+                        } else if hasDetectedSpeech {
+                            silentTicks += 1
+                            if silentTicks >= 9 {
+                                break
+                            }
+                        }
+                    }
+                }
+                if let url = audioRecorder.stopRecording() {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            } catch {
+                try? await Task.sleep(for: .seconds(3))
+            }
+
+            guard !Task.isCancelled, step == .practice else { return }
             withAnimation(.spring(response: 0.65, dampingFraction: 0.8)) {
                 isListening = false
                 pulseMic = false

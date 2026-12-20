@@ -69,7 +69,7 @@ public struct LoginView: View {
                     }
                     .padding(.vertical, 2)
 
-                    SocialAuthRow(type: .email) { activeSheet = .emailSignIn }
+//                    SocialAuthRow(type: .email) { activeSheet = .emailSignIn }
                 }
 
                 VStack(spacing: 4) {

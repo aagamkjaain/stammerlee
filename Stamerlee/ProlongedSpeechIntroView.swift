@@ -284,20 +284,20 @@ public struct ProlongedSpeechIntroView: View {
 
             Spacer()
 
-            // Universal Purple Glass Microphone Control
-            UniversalMicrophoneButton(isListening: isListening, disabled: isCheckingAlignment) {
-                toggleListening()
-            }
-
-            Text(isListening ? "Listening..." : "Tap to speak")
+            Text(isCheckingAlignment ? "Checking your speech..." : (isListening ? "Mic is open — stretch \"\(demoCanonicalWord)\" slowly" : "Starting microphone..."))
                 .font(.system(size: 14, weight: .regular, design: .rounded))
                 .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
-                .padding(.top, 16)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
                 .padding(.bottom, 48)
+        }
+        .onAppear {
+            startDemoListening()
         }
         .onDisappear {
             speakTask?.cancel()
             recordingStartTask?.cancel()
+            isListening = false
             _ = audioRecorder.stopRecording()
         }
     }
@@ -547,55 +547,49 @@ public struct ProlongedSpeechIntroView: View {
         }
     }
 
-    private func toggleListening() {
-        guard !isCheckingAlignment else { return }
-        if isListening {
-            speakTask?.cancel()
-            stopDemoRecordingAndCheck()
-        } else {
-            speakTask?.cancel()
-            recordingStartTask?.cancel()
-            alignmentFeedback = nil
-            spokenProgress = 0.0
-            isListening = true
-            pulseMic = true
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    private func startDemoListening() {
+        guard !isCheckingAlignment, !isListening, step == .practice else { return }
+        speakTask?.cancel()
+        recordingStartTask?.cancel()
+        spokenProgress = 0.0
+        isListening = true
+        pulseMic = true
 
-            recordingStartTask = Task { @MainActor in
-                do {
-                    _ = try await audioRecorder.startRecording()
-                    guard !Task.isCancelled, isListening else { return }
-                    speakTask = Task { @MainActor in
-                        var hasDetectedSpeech = false
-                        var silentTicks = 0
-                        let maxTicks = 80
+        recordingStartTask = Task { @MainActor in
+            do {
+                _ = try await audioRecorder.startRecording()
+                guard !Task.isCancelled, isListening, step == .practice else { return }
+                speakTask = Task { @MainActor in
+                    var hasDetectedSpeech = false
+                    var silentTicks = 0
+                    let maxTicks = 80
 
-                        for _ in 0..<maxTicks {
-                            try? await Task.sleep(for: .milliseconds(100))
-                            guard !Task.isCancelled, isListening else { return }
+                    for _ in 0..<maxTicks {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        guard !Task.isCancelled, isListening, step == .practice else { return }
 
-                            if let db = audioRecorder.averagePowerDecibels() {
-                                if db > -38.0 {
-                                    hasDetectedSpeech = true
-                                    silentTicks = 0
-                                    spokenProgress = min(1.0, spokenProgress + 0.045)
-                                } else if hasDetectedSpeech {
-                                    silentTicks += 1
-                                    if silentTicks >= 8 {
-                                        break
-                                    }
+                        if let db = audioRecorder.averagePowerDecibels() {
+                            if db > -38.0 {
+                                hasDetectedSpeech = true
+                                silentTicks = 0
+                                spokenProgress = min(1.0, spokenProgress + 0.045)
+                            } else if hasDetectedSpeech {
+                                silentTicks += 1
+                                if silentTicks >= 8 {
+                                    break
                                 }
                             }
                         }
-
-                        guard !Task.isCancelled, isListening else { return }
-                        stopDemoRecordingAndCheck()
                     }
-                } catch {
-                    isListening = false
-                    pulseMic = false
-                    alignmentFeedback = error.localizedDescription
+
+                    guard !Task.isCancelled, isListening, step == .practice else { return }
+                    stopDemoRecordingAndCheck()
                 }
+            } catch {
+                isListening = false
+                pulseMic = false
+                failedAttempts += 1
+                alignmentFeedback = error.localizedDescription
             }
         }
     }
@@ -632,6 +626,10 @@ public struct ProlongedSpeechIntroView: View {
                 } else {
                     failedAttempts += 1
                     alignmentFeedback = "\(res.feedback) (\(Int(res.maxVowelMs))ms start)"
+                    try? await Task.sleep(for: .milliseconds(800))
+                    if step == .practice {
+                        startDemoListening()
+                    }
                 }
             } catch {
                 failedAttempts += 1
