@@ -27,7 +27,7 @@ public struct DialChatMessage: Identifiable, Equatable {
 // MARK: - Dial Scene Conversation Engine (Apple FoundationModels + Speech + TTS)
 @MainActor
 @Observable
-public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDelegate {
+public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     public var messages: [DialChatMessage] = []
     public var liveTranscript: String = ""
     public var isListening: Bool = false
@@ -51,6 +51,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     #endif
 
     private let speechSynthesizer = AVSpeechSynthesizer()
+    private var ttsPlayer: AVAudioPlayer?
+    private var ttsTask: Task<Void, Never>?
     private var audioEngine: AVAudioEngine?
     private var hasInstalledTap: Bool = false
     private var speechRecognizer: SFSpeechRecognizer? = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
@@ -112,6 +114,10 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         listeningSetupTask = nil
         replyTask?.cancel()
         replyTask = nil
+        ttsTask?.cancel()
+        ttsTask = nil
+        ttsPlayer?.stop()
+        ttsPlayer = nil
         isListening = false
         stopRecordingCleanup()
         if speechSynthesizer.isSpeaking {
@@ -359,19 +365,15 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         recognitionTask = nil
     }
 
-    // MARK: - Bot Text-to-Speech (AVSpeechSynthesizer)
+    // MARK: - Bot Text-to-Speech (Kokoro TTS primary, AVSpeechSynthesizer fallback)
     private func speakBotText(_ text: String) {
         guard isVoiceOutputEnabled else { return }
+        ttsTask?.cancel()
+        ttsTask = nil
+        ttsPlayer?.stop()
+        ttsPlayer = nil
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
-        }
-
-        do {
-            let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch {
-            // Continue silently if audio session fails
         }
 
         // Strip emojis so TTS doesn't read emoji names out loud
@@ -383,14 +385,70 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 
         guard !spokenString.isEmpty else { return }
 
+        isBotSpeaking = true
+        ttsTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let wavData = try await StutterDetectorClient().synthesizeSpeech(text: spokenString)
+                guard !Task.isCancelled, self.isVoiceOutputEnabled else {
+                    self.isBotSpeaking = false
+                    return
+                }
+                self.configurePlaybackAudioSession()
+                let player = try AVAudioPlayer(data: wavData)
+                player.delegate = self
+                player.prepareToPlay()
+                self.ttsPlayer = player
+                if !player.play() {
+                    self.speakWithAppleFallback(spokenString)
+                }
+            } catch {
+                guard !Task.isCancelled, self.isVoiceOutputEnabled else {
+                    self.isBotSpeaking = false
+                    return
+                }
+                self.speakWithAppleFallback(spokenString)
+            }
+        }
+    }
+
+    private func configurePlaybackAudioSession() {
+        do {
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            // Continue silently if audio session fails
+        }
+    }
+
+    private func speakWithAppleFallback(_ spokenString: String) {
+        configurePlaybackAudioSession()
         let utterance = AVSpeechUtterance(string: spokenString)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        let enVoices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en-US") }
+        utterance.voice = enVoices.first(where: { $0.quality == .premium })
+            ?? enVoices.first(where: { $0.quality == .enhanced })
+            ?? AVSpeechSynthesisVoice(language: "en-US")
         utterance.rate = 0.50
         utterance.pitchMultiplier = 1.02
         utterance.postUtteranceDelay = 0.05
 
         isBotSpeaking = true
         speechSynthesizer.speak(utterance)
+    }
+
+    nonisolated public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            self.isBotSpeaking = false
+            self.ttsPlayer = nil
+        }
+    }
+
+    nonisolated public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor in
+            self.isBotSpeaking = false
+            self.ttsPlayer = nil
+        }
     }
 
     nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

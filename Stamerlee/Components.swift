@@ -881,6 +881,7 @@ public struct ExerciseAnalysisSkeletonView: View {
                 .ignoresSafeArea()
         }
         .onAppear {
+            AppSoundEffectPlayer.shared.play("analysissound")
             withAnimation(.spring(response: 0.55, dampingFraction: 0.8)) {
                 starAppeared = true
             }

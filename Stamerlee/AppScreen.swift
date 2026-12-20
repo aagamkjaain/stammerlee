@@ -1119,6 +1119,31 @@ public final class StutterDetectorClient: @unchecked Sendable {
         return try JSONDecoder().decode(ProlongedAlignmentResult.self, from: data)
     }
 
+    public func synthesizeSpeech(text: String, voice: String = "af_heart", speed: Double = 1.0) async throws -> Data {
+        let endpoint = baseURL.appendingPathComponent("tts")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 15
+
+        let payload: [String: Any] = [
+            "text": text,
+            "voice": voice,
+            "speed": speed
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw StutterDetectorError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode), !data.isEmpty else {
+            let msg = String(data: data, encoding: .utf8) ?? "TTS synthesis error"
+            throw StutterDetectorError.serverError(statusCode: http.statusCode, message: msg)
+        }
+        return data
+    }
+
     private static func mimeType(for ext: String) -> String {
         switch ext.lowercased() {
         case "wav": return "audio/wav"
@@ -1189,6 +1214,40 @@ public final class SpeechAudioRecorder {
             try? FileManager.default.removeItem(at: url)
         }
         currentURL = nil
+    }
+}
+
+// MARK: - Shared UI & Analysis Sound Effects
+@MainActor
+public final class AppSoundEffectPlayer {
+    public static let shared = AppSoundEffectPlayer()
+    private var players: [String: AVAudioPlayer] = [:]
+
+    private init() {}
+
+    public func play(_ resourceName: String, withExtension ext: String = "mp3") {
+        let key = "\(resourceName).\(ext)"
+        if let cached = players[key] {
+            cached.currentTime = 0
+            cached.play()
+            return
+        }
+
+        let url = Bundle.main.url(forResource: resourceName, withExtension: ext)
+            ?? Bundle.main.url(forResource: resourceName, withExtension: ext, subdirectory: "Stamerlee")
+        guard let soundURL = url else { return }
+
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playAndRecord {
+            try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+            try? session.setActive(true)
+        }
+
+        if let player = try? AVAudioPlayer(contentsOf: soundURL) {
+            player.prepareToPlay()
+            players[key] = player
+            player.play()
+        }
     }
 }
 

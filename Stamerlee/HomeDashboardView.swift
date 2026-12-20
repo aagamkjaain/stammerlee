@@ -95,6 +95,7 @@ public struct HomeDashboardView: View {
                                     isLocked: !state.isProlongedSpeechUnlocked,
                                     iconName: "IconProlongedSpeech"
                                 ) {
+                                    AppSoundEffectPlayer.shared.play("normalclick")
                                     state.navigate(
                                         to: state.hasSeenProlongedSpeechIntro
                                             ? .prolongedSpeechDifficulty
@@ -115,6 +116,7 @@ public struct HomeDashboardView: View {
                                     isLocked: !state.isPictureDescriptionUnlocked,
                                     iconName: "IconPictureDesc"
                                 ) {
+                                    AppSoundEffectPlayer.shared.play("normalclick")
                                     state.navigate(
                                         to: state.hasSeenPictureDescriptionIntro
                                             ? .pictureDescriptionPractice
@@ -136,6 +138,7 @@ public struct HomeDashboardView: View {
                                     isLocked: !state.isDialSceneUnlocked,
                                     iconName: "IconDialScene"
                                 ) {
+                                    AppSoundEffectPlayer.shared.play("normalclick")
                                     state.navigate(
                                         to: state.hasSeenDialSceneIntro
                                             ? .dialScene
@@ -157,6 +160,7 @@ public struct HomeDashboardView: View {
                                     isLocked: !state.isNarrationUnlocked,
                                     iconName: "IconMirrorNarration"
                                 ) {
+                                    AppSoundEffectPlayer.shared.play("normalclick")
                                     state.navigate(
                                         to: state.hasSeenNarrationIntro
                                             ? .narrationPractice
@@ -193,6 +197,7 @@ public struct HomeDashboardView: View {
                                     isLocked: !state.isBeatBuddyUnlocked,
                                     iconName: "BeatBuddyLogo"
                                 ) {
+                                    AppSoundEffectPlayer.shared.play("normalclick")
                                     state.navigate(
                                         to: state.hasSeenBeatBuddyIntro
                                             ? .beatBuddyBPM
@@ -374,6 +379,7 @@ public struct HomeDashboardView: View {
             .padding(.vertical, 2)
 
             Button {
+                AppSoundEffectPlayer.shared.play("normalclick")
                 dailyChallengeTip.invalidate(reason: .actionPerformed)
                 if state.hasCompletedFluencyLapIntro {
                     state.fluencyLapWordCount = 20
