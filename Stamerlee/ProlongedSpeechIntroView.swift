@@ -24,6 +24,12 @@ public struct ProlongedSpeechIntroView: View {
     @State private var confettiCounter: Int = 0
     @State private var wellDoneBurst: Bool = false
     @State private var speakTask: Task<Void, Never>? = nil
+    @State private var recordingStartTask: Task<Void, Never>? = nil
+    @State private var audioRecorder = SpeechAudioRecorder()
+    @State private var spokenProgress: Double = 0.0
+    @State private var alignmentFeedback: String? = nil
+    @State private var isCheckingAlignment: Bool = false
+    @State private var failedAttempts: Int = 0
 
     // Pure yellow palette for ConfettiSwiftUI celebration particles
     private let yellowConfettiColors: [Color] = [
@@ -34,9 +40,9 @@ public struct ProlongedSpeechIntroView: View {
         Color(red: 255 / 255, green: 179 / 255, blue: 0 / 255)     // Warm Amber Gold
     ]
 
-    // Demonstration word: "sweet" practiced only once as an exercise demonstration
-    private let demoPrefix = "swe"
-    private let demoStretched = "et"
+    // Demonstration word: "Sweet" practiced with real forced alignment
+    private let demoCanonicalWord = "Sweet"
+    private let demoStretchedDisplay = "Ssssweet"
 
     public init(state: AppState) {
         self.state = state
@@ -202,45 +208,97 @@ public struct ProlongedSpeechIntroView: View {
         }
     }
 
-    // MARK: - Step 3: Practice Word & Purple Microphone Screen (Demonstration of "sweet" only once)
+    // MARK: - Step 3: Practice Word & Purple Microphone Screen (Real Forced Alignment Demo)
     private func practiceContent(w: CGFloat, h: CGFloat) -> some View {
-        VStack(spacing: 0) {
+        let prompt = demoStretchedDisplay
+        let highlightedCount: Int = {
+            guard !prompt.isEmpty else { return 0 }
+            if spokenProgress > 0 {
+                return min(prompt.count, max(1, Int(round(spokenProgress * Double(prompt.count)))))
+            }
+            return 1
+        }()
+
+        return VStack(spacing: 0) {
             Spacer()
 
-            Text("Stretch the sound gently without rushing")
+            Text("Ease slowly into the start of the word")
                 .font(.system(size: 14.5, weight: .medium, design: .rounded))
                 .foregroundStyle(Color(red: 210 / 255, green: 205 / 255, blue: 240 / 255))
-                .padding(.bottom, 28)
+                .padding(.bottom, 24)
 
-            // Word display with sound stretching
-            (
-                Text(demoPrefix)
-                    .foregroundStyle(Color(red: 195 / 255, green: 175 / 255, blue: 255 / 255))
-                + Text(demoStretched)
+            VStack(spacing: 8) {
+                Text(demoCanonicalWord)
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
-                    
-            )
-            .font(.system(size: 56, weight: .bold, design: .rounded))
-            .shadow(color: StamerleeTheme.primaryBlue.opacity(0.45), radius: 14)
 
-            // Visual soundwave hint
-            Text("Sweeeet")
-                .font(.system(size: 14, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color(red: 175 / 255, green: 165 / 255, blue: 215 / 255))
+                (
+                    Text(String(prompt.prefix(highlightedCount)))
+                        .foregroundStyle(StamerleeTheme.accentPurpleLight)
+                    + Text(String(prompt.dropFirst(highlightedCount)))
+                        .foregroundStyle(.white)
+                )
+                .font(.system(size: 50, weight: .bold, design: .rounded))
+                .shadow(color: StamerleeTheme.primaryBlue.opacity(0.45), radius: 14)
+                .animation(.linear(duration: 0.1), value: highlightedCount)
+            }
+
+            if isCheckingAlignment {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .scaleEffect(0.85)
+                        .tint(.white)
+                    Text("Checking vowel stretch...")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                .padding(.top, 14)
+            } else if let alignmentFeedback {
+                Text(alignmentFeedback)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(0.14))
+                    .clipShape(Capsule())
+                    .padding(.top, 14)
+            }
+
+            if failedAttempts >= 4, !isCheckingAlignment {
+                Button {
+                    withAnimation(.spring(response: 0.65, dampingFraction: 0.8)) {
+                        goToStep(.wellDone)
+                    }
+                } label: {
+                    Text("Skip Demo")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(StamerleeTheme.accentPurpleLight)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.1))
+                        .clipShape(Capsule())
+                }
                 .padding(.top, 8)
+            }
 
             Spacer()
 
             // Universal Purple Glass Microphone Control
-            UniversalMicrophoneButton(isListening: isListening, disabled: false) {
+            UniversalMicrophoneButton(isListening: isListening, disabled: isCheckingAlignment) {
                 toggleListening()
             }
 
-            Text(isListening ? "Listening" : "Tap to speak")
+            Text(isListening ? "Listening..." : "Tap to speak")
                 .font(.system(size: 14, weight: .regular, design: .rounded))
                 .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
                 .padding(.top, 16)
                 .padding(.bottom, 48)
+        }
+        .onDisappear {
+            speakTask?.cancel()
+            recordingStartTask?.cancel()
+            _ = audioRecorder.stopRecording()
         }
     }
 
@@ -490,27 +548,94 @@ public struct ProlongedSpeechIntroView: View {
     }
 
     private func toggleListening() {
+        guard !isCheckingAlignment else { return }
         if isListening {
             speakTask?.cancel()
-            withAnimation(.spring(response: 0.65, dampingFraction: 0.8)) {
-                isListening = false
-                pulseMic = false
-                goToStep(.wellDone)
-            }
+            stopDemoRecordingAndCheck()
         } else {
+            speakTask?.cancel()
+            recordingStartTask?.cancel()
+            alignmentFeedback = nil
+            spokenProgress = 0.0
             isListening = true
             pulseMic = true
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
-            speakTask?.cancel()
-            speakTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                guard !Task.isCancelled else { return }
-                withAnimation(.spring(response: 0.65, dampingFraction: 0.8)) {
+            recordingStartTask = Task { @MainActor in
+                do {
+                    _ = try await audioRecorder.startRecording()
+                    guard !Task.isCancelled, isListening else { return }
+                    speakTask = Task { @MainActor in
+                        var hasDetectedSpeech = false
+                        var silentTicks = 0
+                        let maxTicks = 80
+
+                        for _ in 0..<maxTicks {
+                            try? await Task.sleep(for: .milliseconds(100))
+                            guard !Task.isCancelled, isListening else { return }
+
+                            if let db = audioRecorder.averagePowerDecibels() {
+                                if db > -38.0 {
+                                    hasDetectedSpeech = true
+                                    silentTicks = 0
+                                    spokenProgress = min(1.0, spokenProgress + 0.045)
+                                } else if hasDetectedSpeech {
+                                    silentTicks += 1
+                                    if silentTicks >= 8 {
+                                        break
+                                    }
+                                }
+                            }
+                        }
+
+                        guard !Task.isCancelled, isListening else { return }
+                        stopDemoRecordingAndCheck()
+                    }
+                } catch {
                     isListening = false
                     pulseMic = false
-                    goToStep(.wellDone)
+                    alignmentFeedback = error.localizedDescription
                 }
+            }
+        }
+    }
+
+    @MainActor
+    private func stopDemoRecordingAndCheck() {
+        let pendingStart = recordingStartTask
+        recordingStartTask = nil
+        isListening = false
+        pulseMic = false
+
+        Task { @MainActor in
+            await pendingStart?.value
+            guard let recordedURL = audioRecorder.stopRecording() else {
+                return
+            }
+            isCheckingAlignment = true
+            defer {
+                try? FileManager.default.removeItem(at: recordedURL)
+                isCheckingAlignment = false
+            }
+
+            do {
+                let res = try await StutterDetectorClient().alignProlongedAudio(
+                    fileURL: recordedURL,
+                    targetText: demoCanonicalWord
+                )
+                spokenProgress = 0.0
+                if res.isProlonged {
+                    failedAttempts = 0
+                    withAnimation(.spring(response: 0.65, dampingFraction: 0.8)) {
+                        goToStep(.wellDone)
+                    }
+                } else {
+                    failedAttempts += 1
+                    alignmentFeedback = "\(res.feedback) (\(Int(res.maxVowelMs))ms start)"
+                }
+            } catch {
+                failedAttempts += 1
+                alignmentFeedback = "Alignment server offline — check stutter_api"
             }
         }
     }

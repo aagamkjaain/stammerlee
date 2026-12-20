@@ -398,7 +398,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         let urls = recordedTurnURLs
         recordedTurnURLs.removeAll()
         guard !urls.isEmpty else {
-            return (nil, [], nil)
+            return ("0.0", [], "No speech was detected during this conversation.")
         }
 
         var allStutteredWords: [String] = []
@@ -425,7 +425,11 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
 
         guard anySucceeded else {
-            return (nil, [], "Conversation complete! (Start stutter_api to sync stuttered words to BeatBuddy.)")
+            return ("0.0", [], "Conversation complete! (Start stutter_api to analyze fluency.)")
+        }
+
+        guard totalWordsSpoken > 0 else {
+            return ("0.0", [], "No speech was detected during this conversation.")
         }
 
         let smooth = AppState.smoothScore(
@@ -1092,6 +1096,8 @@ public struct DialSceneIntroView: View {
             return "Listening... Tap mic when you finish speaking"
         } else if introEngine.isBotThinking {
             return "Caller is replying..."
+        } else if introEngine.statusHint.contains("Didn't catch") || introEngine.statusHint.contains("Microphone") || introEngine.statusHint.contains("Settings") {
+            return introEngine.statusHint
         } else if introEngine.userTurnCount == 0 {
             return "Tap mic and reply naturally (e.g., \"I'm doing well, thank you!\")"
         } else if introEngine.userTurnCount == 1 {
@@ -1754,7 +1760,7 @@ public struct DialSceneView: View {
         if !outcome.stutteredWords.isEmpty {
             selectedAnalysisWords = state.beatBuddySelectedWords
         }
-        let finalScore = Double(computedScoreText ?? "8.4") ?? 8.4
+        let finalScore = Double(computedScoreText ?? "0.0") ?? 0.0
         state.recordExerciseScore(.dialScene, score: finalScore)
         isAnalyzingCall = false
         state.completeDialScene()
@@ -1763,7 +1769,7 @@ public struct DialSceneView: View {
 
     private var analysisView: some View {
         ExerciseAnalysisSkeletonView(
-            scoreText: computedScoreText ?? "8.4",
+            scoreText: computedScoreText ?? "0.0",
             maxScoreText: "/ 10",
             subtitle: analysisSubtitle ?? "Great job completing your conversation session!",
             affirmation: "Great progress today!",

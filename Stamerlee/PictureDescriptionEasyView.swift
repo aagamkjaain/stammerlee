@@ -269,18 +269,24 @@ public struct PictureDescriptionEasyView: View {
                     totalWordsSpoken: totalWordsSpoken
                 )
                 computedScoreText = String(format: "%.1f", smooth)
-                if !allSessionWords.isEmpty {
+                if totalWordsSpoken == 0 {
+                    speechAnalysisSubtitle = "No speech detected during this session."
+                } else if !allSessionWords.isEmpty {
                     speechAnalysisSubtitle = "Stuttered words (\(allSessionWords.count)/\(max(totalWordsSpoken, allSessionWords.count)) words) added to BeatBuddy:"
                 } else {
                     speechAnalysisSubtitle = "No stutters detected (\(totalEvents) events). Great fluency!"
                 }
             } else {
-                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to sync words to BeatBuddy.)"
+                computedScoreText = "0.0"
+                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to analyze fluency.)"
             }
             isAnalyzingSpeech = false
+        } else {
+            computedScoreText = "0.0"
+            speechAnalysisSubtitle = "No speech detected during this session."
         }
 
-        let finalScore = Double(computedScoreText ?? scoreText) ?? 8.3
+        let finalScore = Double(computedScoreText ?? "0.0") ?? 0.0
         state.recordExerciseScore(.pictureDescription, score: finalScore)
         completeCurrentDifficulty()
         withAnimation(.easeInOut(duration: 0.25)) {

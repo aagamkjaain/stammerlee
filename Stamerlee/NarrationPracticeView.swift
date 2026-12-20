@@ -234,20 +234,26 @@ public struct NarrationPracticeView: View {
                     totalWordsSpoken: totalWords
                 )
                 computedScoreText = String(format: "%.1f", smooth)
-                if !newWords.isEmpty {
+                if totalWords == 0 {
+                    speechAnalysisSubtitle = "No speech detected during this session."
+                } else if !newWords.isEmpty {
                     speechAnalysisSubtitle = "Stuttered words (\(newWords.count)/\(max(totalWords, newWords.count)) words) added to BeatBuddy:"
                 } else {
                     speechAnalysisSubtitle = "No stutters detected (\(result.summary.stutterEvents) events). Great fluency!"
                 }
             } catch {
-                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to sync words to BeatBuddy.)"
+                computedScoreText = "0.0"
+                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to analyze fluency.)"
             }
             try? FileManager.default.removeItem(at: url)
             recordedAudioURL = nil
             isAnalyzingSpeech = false
+        } else {
+            computedScoreText = "0.0"
+            speechAnalysisSubtitle = "No speech detected during this session."
         }
 
-        let finalScore = Double(computedScoreText ?? scoreText) ?? 9.3
+        let finalScore = Double(computedScoreText ?? "0.0") ?? 0.0
         state.recordExerciseScore(.narration, score: finalScore)
         state.completeNarration()
         withAnimation(.easeInOut(duration: 0.25)) {

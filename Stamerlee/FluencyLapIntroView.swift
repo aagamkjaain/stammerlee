@@ -116,7 +116,7 @@ public struct FluencyLapIntroView: View {
                 .font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
-            Text("Speak as many words as you comfortably can\nwithin 30 seconds.")
+            Text("Speak as many words as you comfortably can\nwithin 60 seconds.")
                 .font(.system(size: 19, weight: .medium, design: .rounded))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)

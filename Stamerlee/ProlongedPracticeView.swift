@@ -61,8 +61,8 @@ public struct ProlongedPracticeView: View {
                             state.lastProlongedScore = (score * 10.0).rounded() / 10.0
                             state.lastProlongedFeedback = "\(earnedCredits.count) of \(total) words spoken smoothly."
                         } else {
-                            state.lastProlongedScore = nil
-                            state.lastProlongedFeedback = nil
+                            state.lastProlongedScore = 0.0
+                            state.lastProlongedFeedback = "No words were spoken during this session."
                         }
                         state.navigate(to: .prolongedAnalysis)
                     },
@@ -317,14 +317,7 @@ public struct ProlongedAnalysisView: View {
         if let realScore = state.lastProlongedScore {
             return String(format: "%.1f", realScore)
         }
-        switch level {
-        case "Paragraphs":
-            return "7.9"
-        case "Sentences":
-            return "8.5"
-        default:
-            return "8.8"
-        }
+        return "0.0"
     }
 
     public var body: some View {
@@ -336,15 +329,15 @@ public struct ProlongedAnalysisView: View {
             ExerciseAnalysisSkeletonView(
                 scoreText: scoreText,
                 maxScoreText: "/ 10",
-                subtitle: state.lastProlongedFeedback ?? "Great job completing your prolonged speech session!",
+                subtitle: state.lastProlongedFeedback ?? "No words were spoken during this session.",
                 onDone: {
-                    let score = Double(scoreText) ?? 8.8
+                    let score = Double(scoreText) ?? 0.0
                     state.recordProlongedScore(difficulty: level, score: score)
                     state.navigate(to: .homeDashboard)
                 }
             )
             .onAppear {
-                let score = Double(scoreText) ?? 8.8
+                let score = Double(scoreText) ?? 0.0
                 state.recordProlongedScore(difficulty: level, score: score)
             }
         }
