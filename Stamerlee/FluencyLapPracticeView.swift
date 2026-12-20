@@ -1,16 +1,36 @@
 import SwiftUI
+import Speech
 
 public struct FluencyLapPracticeView: View {
     @Bindable public var state: AppState
     @State private var showAnalysis: Bool = false
-    @State private var scoredWords: Int = 40
+    @State private var scoredWords: Int = 0
     @State private var spokenWordsCount: Int = 0
+    @State private var totalAttempts: Int = 0
+    @State private var skippedWordsCount: Int = 0
     @State private var fetchedWords: [String] = []
     @State private var isLoading: Bool = true
     @State private var errorMessage: String?
 
     public init(state: AppState) {
         self.state = state
+    }
+
+    private var analysisSubtitle: String {
+        guard spokenWordsCount > 0 else {
+            return "No words were matched this round. Tap the mic and speak each word clearly!"
+        }
+        let accuracy = totalAttempts > 0 ? Int((Double(spokenWordsCount) / Double(totalAttempts) * 100.0).rounded()) : 100
+        if skippedWordsCount > 0 {
+            return "You spoke \(spokenWordsCount) \(spokenWordsCount == 1 ? "word" : "words") clearly (\(accuracy)% accuracy, \(skippedWordsCount) skipped)."
+        }
+        return "You spoke \(spokenWordsCount) \(spokenWordsCount == 1 ? "word" : "words") clearly in 60s (\(accuracy)% accuracy)."
+    }
+
+    private var analysisAffirmation: String {
+        if spokenWordsCount >= 10 { return "Awesome pace today!!" }
+        if spokenWordsCount > 0 { return "Great effort today!!" }
+        return "Try again whenever you're ready!"
     }
 
     public var body: some View {
@@ -23,10 +43,10 @@ public struct FluencyLapPracticeView: View {
 
                     ExerciseAnalysisSkeletonView(
                         scoreText: "\(scoredWords)",
-                        scoreUnitText: "WORDS",
-                        highScoreText: "HIGH SCORE: \(state.fluencyLapPersonalBest > 0 ? state.fluencyLapPersonalBest : 56) WORDS",
-                        subtitle: "Great job completing your fluency lap session!",
-                        affirmation: "You did great today!!",
+                        scoreUnitText: scoredWords == 1 ? "WORD" : "WORDS",
+                        highScoreText: "HIGH SCORE: \(state.fluencyLapPersonalBest) WORDS",
+                        subtitle: analysisSubtitle,
+                        affirmation: analysisAffirmation,
                         onDone: {
                             state.completeFluencyLap()
                             state.navigate(to: .homeDashboard, forward: false)
@@ -45,11 +65,12 @@ public struct FluencyLapPracticeView: View {
                     showProgressCounter: false,
                     showMicrophonePrompt: false,
                     loopPrompts: true,
+                    checkingStatusText: "Checking word...",
                     onBack: {
                         state.navigate(to: .homeDashboard, forward: false)
                     },
                     onFinish: {
-                        let completedCount = spokenWordsCount > 0 ? spokenWordsCount : 40
+                        let completedCount = spokenWordsCount
                         scoredWords = completedCount
                         state.fluencyLapPreviousWordCount = completedCount
                         if completedCount > state.fluencyLapPersonalBest {
@@ -58,8 +79,18 @@ public struct FluencyLapPracticeView: View {
                         state.completeFluencyLap()
                         showAnalysis = true
                     },
-                    onWordsCompletedCount: { count in
-                        spokenWordsCount = count
+                    onPromptRecorded: { _, targetWord, audioURL in
+                        totalAttempts += 1
+                        let matched = await checkNormalWordSpoken(targetWord: targetWord, audioURL: audioURL)
+                        if matched {
+                            spokenWordsCount += 1
+                            return (true, nil)
+                        } else {
+                            return (false, "Didn't catch \"\(targetWord)\" — try saying it clearly.")
+                        }
+                    },
+                    onPromptSkipped: { _, _ in
+                        skippedWordsCount += 1
                     }
                 )
             }
@@ -67,6 +98,98 @@ public struct FluencyLapPracticeView: View {
         .task {
             await loadWords()
         }
+    }
+
+    private func checkNormalWordSpoken(targetWord: String, audioURL: URL) async -> Bool {
+        let normalizedTarget = Self.normalizeWord(targetWord)
+        guard !normalizedTarget.isEmpty else { return true }
+
+        // 1. Try Apple Speech Recognition on the recorded clip (fast, normal speech)
+        if let transcript = await recognizeSpeechFromFile(url: audioURL), !transcript.isEmpty {
+            let spokenWords = transcript
+                .split(whereSeparator: { $0.isWhitespace })
+                .map { Self.normalizeWord(String($0)) }
+                .filter { !$0.isEmpty }
+            if spokenWords.contains(where: { Self.wordMatches($0, target: normalizedTarget) }) {
+                return true
+            }
+        }
+
+        // 2. Fallback to Whisper transcript via stutter_api if Apple STT missed it
+        if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: audioURL) {
+            let spokenWords = result.transcript
+                .map { Self.normalizeWord($0.word) }
+                .filter { !$0.isEmpty }
+            if spokenWords.contains(where: { Self.wordMatches($0, target: normalizedTarget) }) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func recognizeSpeechFromFile(url: URL) async -> String? {
+        let status = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { authStatus in
+                continuation.resume(returning: authStatus)
+            }
+        }
+        guard status == .authorized else { return nil }
+        guard let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+              recognizer.isAvailable else {
+            return nil
+        }
+
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.shouldReportPartialResults = false
+
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            var didResume = false
+            var task: SFSpeechRecognitionTask?
+            task = recognizer.recognitionTask(with: request) { result, error in
+                if didResume { return }
+                if let result, result.isFinal {
+                    didResume = true
+                    continuation.resume(returning: result.bestTranscription.formattedString)
+                    task?.cancel()
+                } else if error != nil {
+                    didResume = true
+                    continuation.resume(returning: nil)
+                    task?.cancel()
+                }
+            }
+        }
+    }
+
+    private static func normalizeWord(_ word: String) -> String {
+        word.lowercased()
+            .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+    }
+
+    private static func wordMatches(_ spoken: String, target: String) -> Bool {
+        if spoken == target { return true }
+        if target.count >= 4 && (spoken.contains(target) || target.contains(spoken)) {
+            return true
+        }
+        let maxEdits = target.count >= 6 ? 2 : 1
+        return levenshtein(spoken, target) <= maxEdits
+    }
+
+    private static func levenshtein(_ a: String, _ b: String) -> Int {
+        let aChars = Array(a)
+        let bChars = Array(b)
+        if aChars.isEmpty { return bChars.count }
+        if bChars.isEmpty { return aChars.count }
+        var prev = Array(0...bChars.count)
+        for (i, ca) in aChars.enumerated() {
+            var curr = [i + 1]
+            for (j, cb) in bChars.enumerated() {
+                let cost = ca == cb ? 0 : 1
+                curr.append(min(prev[j + 1] + 1, curr[j] + 1, prev[j] + cost))
+            }
+            prev = curr
+        }
+        return prev[bChars.count]
     }
 
     private var loadingView: some View {
@@ -171,6 +294,7 @@ public struct SpeakPracticeScreen: View {
     let showProgressCounter: Bool
     let showMicrophonePrompt: Bool
     let loopPrompts: Bool
+    let checkingStatusText: String
     let onWordsCompletedCount: ((Int) -> Void)?
     let onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))?
     let onPromptSkipped: ((_ index: Int, _ displayPrompt: String) -> Void)?
@@ -198,6 +322,7 @@ public struct SpeakPracticeScreen: View {
         showProgressCounter: Bool = true,
         showMicrophonePrompt: Bool = true,
         loopPrompts: Bool = false,
+        checkingStatusText: String = "Checking vowel stretch...",
         onBack: @escaping () -> Void,
         onFinish: @escaping () -> Void,
         onWordsCompletedCount: ((Int) -> Void)? = nil,
@@ -213,6 +338,7 @@ public struct SpeakPracticeScreen: View {
         self.showProgressCounter = showProgressCounter
         self.showMicrophonePrompt = showMicrophonePrompt
         self.loopPrompts = loopPrompts
+        self.checkingStatusText = checkingStatusText
         self.onBack = onBack
         self.onFinish = onFinish
         self.onWordsCompletedCount = onWordsCompletedCount
@@ -275,7 +401,7 @@ public struct SpeakPracticeScreen: View {
                         ProgressView()
                             .scaleEffect(0.85)
                             .tint(.white)
-                        Text("Checking vowel stretch...")
+                        Text(checkingStatusText)
                             .font(.system(size: 13, weight: .medium, design: .rounded))
                             .foregroundStyle(.white.opacity(0.85))
                     }

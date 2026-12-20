@@ -152,10 +152,14 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 
     public func startListening() {
         guard !isListening else { return }
+        ttsTask?.cancel()
+        ttsTask = nil
+        ttsPlayer?.stop()
+        ttsPlayer = nil
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
-            isBotSpeaking = false
         }
+        isBotSpeaking = false
 
         liveTranscript = ""
         isListening = true
@@ -191,15 +195,26 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 
         replyTask?.cancel()
         replyTask = Task { @MainActor in
-            // Wait up to 450ms for SFSpeechRecognizer to deliver final words after endAudio()
-            for _ in 0..<9 {
+            // Wait up to 600ms for SFSpeechRecognizer to deliver final words after endAudio()
+            for _ in 0..<12 {
                 try? await Task.sleep(for: .milliseconds(50))
                 if Task.isCancelled { return }
             }
 
-            let userText = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            var userText = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             stopRecordingCleanup()
             liveTranscript = ""
+
+            // Fallback: if SFSpeechRecognizer returned nothing, transcribe the recorded turn via stutter_api
+            if userText.isEmpty, let lastURL = recordedTurnURLs.last {
+                if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: lastURL) {
+                    let whisperText = result.transcript.map(\.word).joined(separator: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !whisperText.isEmpty {
+                        userText = whisperText
+                    }
+                }
+            }
 
             guard !userText.isEmpty else {
                 statusHint = "Didn't catch any speech—tap the mic and speak aloud"
@@ -294,11 +309,16 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         stopRecordingCleanup()
 
         if speechRecognizer == nil || !(speechRecognizer?.isAvailable ?? false) {
-            speechRecognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+            let current = SFSpeechRecognizer(locale: Locale.current)
+            if let current, current.isAvailable {
+                speechRecognizer = current
+            } else {
+                speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+            }
         }
 
         let audioSession = AVAudioSession.sharedInstance()
-        try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP, .allowAirPlay])
+        try audioSession.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 
         guard audioSession.isInputAvailable, audioSession.sampleRate > 0 else {

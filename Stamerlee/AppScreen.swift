@@ -330,8 +330,8 @@ public final class AppState {
     public var fluencyLapWordCount: Int = 15
     public var hasCompletedFluencyLap: Bool = false
     public var hasCompletedFluencyLapIntro: Bool = false
-    public var fluencyLapPreviousWordCount: Int = 42
-    public var fluencyLapPersonalBest: Int = 56
+    public var fluencyLapPreviousWordCount: Int = 0
+    public var fluencyLapPersonalBest: Int = 0
     public var dailyPracticeMinutes: Int = 10
     public var currentStreakDays: Int = 0
     public var lastPracticeDateKey: String? = nil
@@ -481,8 +481,8 @@ public final class AppState {
         prolongedEasyScore = nil
         prolongedSpeechScores.removeAll()
         hasCompletedFluencyLap = false
-        fluencyLapPreviousWordCount = 42
-        fluencyLapPersonalBest = 56
+        fluencyLapPreviousWordCount = 0
+        fluencyLapPersonalBest = 0
         reminderEnabled = false
         lastPracticeDateKey = nil
         lastExerciseScores.removeAll()
