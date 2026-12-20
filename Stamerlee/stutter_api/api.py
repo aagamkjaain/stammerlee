@@ -10,16 +10,15 @@ import tempfile
 from typing import Any
 import urllib.request
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
 from pydantic import BaseModel
 import uvicorn
 
 from aligner import align_prolonged_speech, load_aligner_resources
 from detect import load_pipeline_resources, run_detection_pipeline
 from src.config import load_config
-from tts import load_tts_resources, synthesize_wav_bytes
+from tts import synthesize_wav_bytes
 
 DEFAULT_MODEL_PATH = os.getenv("STUTTER_MODEL_PATH", "checkpoints/best.pt")
 DEFAULT_MODEL_URL = os.getenv(
@@ -49,7 +48,6 @@ async def lifespan(_app: FastAPI):
         ensure_model_checkpoint(DEFAULT_MODEL_PATH)
         load_pipeline_resources(DEFAULT_MODEL_PATH, DEFAULT_CONFIG_PATH)
         load_aligner_resources()
-        load_tts_resources()
     yield
 
 
@@ -156,19 +154,15 @@ class TTSRequest(BaseModel):
 
 
 @app.post("/tts")
-async def text_to_speech(payload: TTSRequest) -> Response:
-    """Synthesize natural speech audio (.wav) using Kokoro-82M ONNX."""
+async def text_to_speech(req: TTSRequest) -> Response:
+    """Synthesize natural speech audio (WAV) using Kokoro ONNX."""
     try:
-        wav_bytes = synthesize_wav_bytes(
-            text=payload.text,
-            voice=payload.voice,
-            speed=payload.speed,
-        )
+        wav_bytes = synthesize_wav_bytes(text=req.text, voice=req.voice, speed=req.speed)
         return Response(content=wav_bytes, media_type="audio/wav")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"TTS synthesis failed: {exc}") from exc
+        raise HTTPException(status_code=500, detail=f"TTS failed: {exc}") from exc
 
 
 if __name__ == "__main__":

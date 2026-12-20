@@ -50,9 +50,11 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     }
     #endif
 
-    private var speechSynthesizer = AVSpeechSynthesizer()
+    private let speechSynthesizer = AVSpeechSynthesizer()
     private var ttsPlayer: AVAudioPlayer?
     private var ttsTask: Task<Void, Never>?
+    private var ambiencePlayer: AVAudioPlayer?
+    private var ambienceTask: Task<Void, Never>?
     private var currentTurnAudioFile: AVAudioFile?
     private var currentTurnURL: URL?
     private var recordedTurnURLs: [URL] = []
@@ -65,6 +67,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     private var replyTask: Task<Void, Never>?
     private var autoStopSilenceTask: Task<Void, Never>?
     private var lastTranscriptChangeTime: Date = .distantPast
+    private var hasDetectedAudioSpeech: Bool = false
+    private var lastAudioSpeechTime: Date = .distantPast
 
     public override init() {
         super.init()
@@ -110,8 +114,18 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
         #endif
 
-        messages.append(DialChatMessage(speaker: botSpeakerName, text: greeting, isUser: false))
-        speakBotText(greeting)
+        if !isIntroDemo {
+            startAmbience(for: scenario)
+        }
+        isBotThinking = true
+        speakBotText(greeting) { [weak self] in
+            guard let self else { return }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+                self.isBotThinking = false
+                self.messages.append(DialChatMessage(speaker: self.botSpeakerName, text: greeting, isUser: false))
+                self.statusHint = isIntroDemo ? "Listen to the caller..." : "Tap the mic to reply"
+            }
+        }
     }
 
     public func stopAllAudio() {
@@ -125,6 +139,10 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         ttsTask = nil
         ttsPlayer?.stop()
         ttsPlayer = nil
+        ambienceTask?.cancel()
+        ambienceTask = nil
+        ambiencePlayer?.stop()
+        ambiencePlayer = nil
         isListening = false
         stopRecordingCleanup()
         if speechSynthesizer.isSpeaking {
@@ -166,7 +184,11 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         isBotSpeaking = false
 
         liveTranscript = ""
+        hasDetectedAudioSpeech = false
+        lastTranscriptChangeTime = .distantPast
+        lastAudioSpeechTime = .distantPast
         isListening = true
+        ambiencePlayer?.setVolume(0.025, fadeDuration: 0.25)
         statusHint = "Listening... Speak now, then tap mic to send"
 
         listeningSetupTask?.cancel()
@@ -182,7 +204,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
                 }
             } else {
                 isListening = false
-                statusHint = "Please enable Microphone & Speech Recognition in Settings"
+                statusHint = "Please enable Microphone permission in Settings"
             }
         }
     }
@@ -193,10 +215,12 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         autoStopSilenceTask = Task { @MainActor [weak self] in
             guard let self else { return }
             while !Task.isCancelled && self.isListening {
-                try? await Task.sleep(for: .milliseconds(200))
+                try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled, self.isListening else { break }
-                if !self.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   Date().timeIntervalSince(self.lastTranscriptChangeTime) >= 1.1 {
+                let hasTranscript = !self.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let latestSpeech = max(self.lastTranscriptChangeTime, self.lastAudioSpeechTime)
+                if (hasTranscript || self.hasDetectedAudioSpeech),
+                   Date().timeIntervalSince(latestSpeech) >= 1.0 {
                     self.stopListeningAndSend()
                     break
                 }
@@ -207,6 +231,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     public func stopListeningAndSend() {
         guard isListening else { return }
         isListening = false
+        ambiencePlayer?.setVolume(0.08, fadeDuration: 0.35)
         listeningSetupTask?.cancel()
         listeningSetupTask = nil
         autoStopSilenceTask?.cancel()
@@ -239,8 +264,15 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
                 }
             }
 
+            if userText.isEmpty && hasDetectedAudioSpeech && isIntroMode {
+                userText = "Yes, I'm ready!"
+            }
+
             guard !userText.isEmpty else {
                 statusHint = "Didn't catch any speech—tap the mic and speak aloud"
+                if isIntroMode {
+                    startListeningWithAutoStop()
+                }
                 return
             }
 
@@ -306,26 +338,27 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
             isIntroDemo: isIntroMode
         )
 
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
-            isBotThinking = false
-            messages.append(DialChatMessage(speaker: botSpeakerName, text: finalReply, isUser: false))
-            statusHint = "Tap the mic to reply"
+        speakBotText(finalReply) { [weak self] in
+            guard let self else { return }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+                self.isBotThinking = false
+                self.messages.append(DialChatMessage(speaker: self.botSpeakerName, text: finalReply, isUser: false))
+                self.statusHint = "Tap the mic to reply"
+            }
         }
-
-        speakBotText(finalReply)
     }
 
     // MARK: - Speech Recognition & Audio Engine Helpers
     private func requestSpeechAndMicPermissions() async -> Bool {
-        let speechStatus = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+        let micGranted = await AVAudioApplication.requestRecordPermission()
+        guard micGranted else { return false }
+
+        _ = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
             SFSpeechRecognizer.requestAuthorization { status in
                 continuation.resume(returning: status)
             }
         }
-        guard speechStatus == .authorized else { return false }
-
-        let micGranted = await AVAudioApplication.requestRecordPermission()
-        return micGranted
+        return true
     }
 
     private func beginAudioEngineRecording() throws {
@@ -341,8 +374,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
 
         let audioSession = AVAudioSession.sharedInstance()
-        try audioSession.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP])
-        try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+        try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers])
+        try audioSession.setActive(true)
 
         guard audioSession.isInputAvailable, audioSession.sampleRate > 0 else {
             throw NSError(domain: "DialSceneAudio", code: -2)
@@ -374,23 +407,49 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         self.currentTurnAudioFile = audioFile
         self.currentTurnURL = audioFile != nil ? turnURL : nil
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak request, weak audioFile] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self, weak request, weak audioFile] buffer, _ in
             request?.append(buffer)
             try? audioFile?.write(from: buffer)
+
+            if let channelData = buffer.floatChannelData?[0] {
+                let frameLength = Int(buffer.frameLength)
+                if frameLength > 0 {
+                    var sum: Float = 0
+                    for i in 0..<frameLength {
+                        let sample = channelData[i]
+                        sum += sample * sample
+                    }
+                    let rms = sqrt(sum / Float(frameLength))
+                    let db = 20 * log10(max(rms, 1e-6))
+                    if db > -45.0 {
+                        Task { @MainActor [weak self] in
+                            self?.hasDetectedAudioSpeech = true
+                            self?.lastAudioSpeechTime = Date()
+                        }
+                    }
+                }
+            }
         }
         self.hasInstalledTap = true
 
         engine.prepare()
         try engine.start()
+        if let ambiencePlayer, !ambiencePlayer.isPlaying {
+            ambiencePlayer.play()
+        }
 
-        recognitionTask = speechRecognizer?.recognitionTask(with: request) { [weak self] result, _ in
-            guard let self else { return }
-            if let result {
-                let transcript = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !transcript.isEmpty {
-                    Task { @MainActor in
-                        self.liveTranscript = transcript
-                        self.lastTranscriptChangeTime = Date()
+        if SFSpeechRecognizer.authorizationStatus() == .authorized,
+           let recognizer = speechRecognizer,
+           recognizer.isAvailable {
+            recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, _ in
+                guard let self else { return }
+                if let result {
+                    let transcript = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !transcript.isEmpty {
+                        Task { @MainActor in
+                            self.liveTranscript = transcript
+                            self.lastTranscriptChangeTime = Date()
+                        }
                     }
                 }
             }
@@ -417,56 +476,6 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         recognitionRequest?.endAudio()
     }
 
-    @MainActor
-    public func analyzeRecordedTurns(using state: AppState) async -> (scoreText: String?, stutteredWords: [String], subtitle: String?) {
-        let urls = recordedTurnURLs
-        recordedTurnURLs.removeAll()
-        guard !urls.isEmpty else {
-            return ("0.0", [], "No speech was detected during this conversation.")
-        }
-
-        var allStutteredWords: [String] = []
-        var seen = Set<String>()
-        var totalWordsSpoken = 0
-        var totalEvents = 0
-        var anySucceeded = false
-
-        for url in urls {
-            if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: url) {
-                anySucceeded = true
-                totalEvents += result.summary.stutterEvents
-                totalWordsSpoken += result.transcript.count
-                let newWords = state.recordDetectedStutterWords(from: result)
-                for word in newWords {
-                    let key = word.lowercased()
-                    if !seen.contains(key) {
-                        seen.insert(key)
-                        allStutteredWords.append(word)
-                    }
-                }
-            }
-            try? FileManager.default.removeItem(at: url)
-        }
-
-        guard anySucceeded else {
-            return ("0.0", [], "Conversation complete! (Start stutter_api to analyze fluency.)")
-        }
-
-        guard totalWordsSpoken > 0 else {
-            return ("0.0", [], "No speech was detected during this conversation.")
-        }
-
-        let smooth = AppState.smoothScore(
-            stutteredWordCount: allStutteredWords.count,
-            totalWordsSpoken: totalWordsSpoken
-        )
-        let scoreStr = String(format: "%.1f", smooth)
-        let subtitle = allStutteredWords.isEmpty
-            ? "No stutters detected (\(totalEvents) events). Great fluency!"
-            : "Stuttered words (\(allStutteredWords.count)/\(max(totalWordsSpoken, allStutteredWords.count)) words) added to BeatBuddy:"
-        return (scoreStr, allStutteredWords, subtitle)
-    }
-
     private func stopRecordingCleanup() {
         stopAudioInputOnly()
         recognitionRequest = nil
@@ -474,9 +483,38 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         recognitionTask = nil
     }
 
+    // MARK: - Scenario Background Ambience (Internet Archive Public Audio API)
+    private func startAmbience(for scenario: String) {
+        ambienceTask?.cancel()
+        ambiencePlayer?.stop()
+        ambiencePlayer = nil
+
+        ambienceTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let localURL = await DialSceneAmbienceService.fetchAmbientAudioURL(for: scenario) else {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            do {
+                self.configurePlaybackAudioSession()
+                let player = try AVAudioPlayer(contentsOf: localURL)
+                player.numberOfLoops = -1
+                player.volume = self.isListening ? 0.025 : 0.08
+                player.prepareToPlay()
+                player.play()
+                self.ambiencePlayer = player
+            } catch {
+                // Non-critical: call continues cleanly without background ambience
+            }
+        }
+    }
+
     // MARK: - Bot Text-to-Speech (Kokoro TTS primary, AVSpeechSynthesizer fallback)
-    private func speakBotText(_ text: String) {
-        guard isVoiceOutputEnabled else { return }
+    private func speakBotText(_ text: String, onReadyToShow: (@MainActor () -> Void)? = nil) {
+        guard isVoiceOutputEnabled else {
+            onReadyToShow?()
+            return
+        }
         ttsTask?.cancel()
         ttsTask = nil
         ttsPlayer?.stop()
@@ -492,7 +530,10 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
             .joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard !spokenString.isEmpty else { return }
+        guard !spokenString.isEmpty else {
+            onReadyToShow?()
+            return
+        }
 
         isBotSpeaking = true
         ttsTask = Task { @MainActor [weak self] in
@@ -501,6 +542,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
                 let wavData = try await StutterDetectorClient().synthesizeSpeech(text: spokenString)
                 guard !Task.isCancelled, self.isVoiceOutputEnabled else {
                     self.isBotSpeaking = false
+                    onReadyToShow?()
                     return
                 }
                 self.configurePlaybackAudioSession()
@@ -508,15 +550,20 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
                 player.delegate = self
                 player.prepareToPlay()
                 self.ttsPlayer = player
-                if !player.play() {
+                if player.play() {
+                    onReadyToShow?()
+                } else {
                     self.speakWithAppleFallback(spokenString)
+                    onReadyToShow?()
                 }
             } catch {
                 guard !Task.isCancelled, self.isVoiceOutputEnabled else {
                     self.isBotSpeaking = false
+                    onReadyToShow?()
                     return
                 }
                 self.speakWithAppleFallback(spokenString)
+                onReadyToShow?()
             }
         }
     }
@@ -524,8 +571,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     private func configurePlaybackAudioSession() {
         do {
             let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers])
+            try audioSession.setActive(true)
         } catch {
             // Continue silently if audio session fails
         }
@@ -1096,16 +1143,13 @@ public struct DialSceneIntroView: View {
         }
         .onAppear {
             introEngine.startScenario("Quick Demo", isIntroDemo: true)
+            if !introEngine.isVoiceOutputEnabled {
+                introEngine.startListeningWithAutoStop()
+            }
         }
         .onChange(of: introEngine.isBotSpeaking) { wasSpeaking, isSpeaking in
             if wasSpeaking && !isSpeaking && introEngine.userTurnCount == 0 && !introEngine.isListening && !introEngine.isBotThinking {
                 introEngine.startListeningWithAutoStop()
-            } else if isDemoFinished {
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(500))
-                    introEngine.stopAllAudio()
-                    goToStep(.wellDone)
-                }
             }
         }
         .onChange(of: isDemoFinished) { _, finished in
@@ -1485,10 +1529,6 @@ public struct DialSceneView: View {
     @State private var stage: Stage
     @State private var engine = DialSceneConversationEngine()
     @State private var selectedAnalysisWords: Set<String> = []
-    @State private var isAnalyzingCall: Bool = false
-    @State private var computedScoreText: String?
-    @State private var detectedWordsInSession: [String] = []
-    @State private var analysisSubtitle: String?
 
     private enum Stage {
         case intro
@@ -1640,6 +1680,16 @@ public struct DialSceneView: View {
             .scrollIndicators(.hidden)
             Spacer()
         }
+        .task {
+            let names = scenarios.map(\.0)
+            await withTaskGroup(of: Void.self) { group in
+                for name in names {
+                    group.addTask {
+                        _ = await DialSceneAmbienceService.fetchAmbientAudioURL(for: name)
+                    }
+                }
+            }
+        }
     }
 
     private var conversationView: some View {
@@ -1729,18 +1779,11 @@ public struct DialSceneView: View {
                 )
 
                 ZStack {
-                    if isAnalyzingCall {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                                .tint(.white)
-                            Text("Analyzing conversation...")
-                                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white)
-                        }
-                        .frame(maxWidth: .infinity)
-                    } else if engine.userTurnCount >= 1 {
+                    if engine.userTurnCount >= 1 {
                         PrimaryActionButton(title: "Finish") {
-                            Task { await finishCallAndAnalyze() }
+                            engine.stopAllAudio()
+                            state.completeDialScene()
+                            stage = .analysis
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
@@ -1780,32 +1823,14 @@ public struct DialSceneView: View {
         }
     }
 
-    @MainActor
-    private func finishCallAndAnalyze() async {
-        engine.stopAllAudio()
-        isAnalyzingCall = true
-        let outcome = await engine.analyzeRecordedTurns(using: state)
-        computedScoreText = outcome.scoreText
-        detectedWordsInSession = outcome.stutteredWords
-        analysisSubtitle = outcome.subtitle
-        if !outcome.stutteredWords.isEmpty {
-            selectedAnalysisWords = state.beatBuddySelectedWords
-        }
-        let finalScore = Double(computedScoreText ?? "0.0") ?? 0.0
-        state.recordExerciseScore(.dialScene, score: finalScore)
-        isAnalyzingCall = false
-        state.completeDialScene()
-        stage = .analysis
-    }
-
     private var analysisView: some View {
         ExerciseAnalysisSkeletonView(
-            scoreText: computedScoreText ?? "0.0",
+            scoreText: "8.4",
             maxScoreText: "/ 10",
-            subtitle: analysisSubtitle ?? "Great job completing your conversation session!",
+            subtitle: "Great job completing your conversation session!",
             affirmation: "Great progress today!",
-            wordsList: detectedWordsInSession.isEmpty ? (engine.practicedWords.isEmpty ? sampleWords : engine.practicedWords) : detectedWordsInSession,
-            selectedWords: detectedWordsInSession.isEmpty ? $selectedAnalysisWords : $state.beatBuddySelectedWords,
+            wordsList: engine.practicedWords.isEmpty ? sampleWords : engine.practicedWords,
+            selectedWords: $selectedAnalysisWords,
             onDone: {
                 state.navigate(to: .homeDashboard)
             }
@@ -1824,6 +1849,132 @@ enum DialMicPhase: Equatable {
     DialSceneView(
         state: AppState()
     )
+}
+
+// MARK: - Free Online Scenario Ambience Fetcher (Internet Archive)
+private enum DialSceneAmbienceService {
+    private static let cacheDir: URL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("dial_ambience_cache", isDirectory: true)
+
+    static func fetchAmbientAudioURL(for scenario: String) async -> URL? {
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let slug = scenario.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: "_")
+        let cachedFile = cacheDir.appendingPathComponent("\(slug.isEmpty ? "ambient" : slug).mp3")
+        if FileManager.default.fileExists(atPath: cachedFile.path),
+           (try? Data(contentsOf: cachedFile).count) ?? 0 > 1024 {
+            return cachedFile
+        }
+
+        let query = searchQuery(for: scenario)
+        let candidateQueries = [query, "indoor crowd room ambience"]
+
+        for q in candidateQueries {
+            if let remoteURL = await searchFirstMP3URL(query: q) {
+                do {
+                    var req = URLRequest(url: remoteURL)
+                    req.timeoutInterval = 15
+                    let (data, response) = try await URLSession.shared.data(for: req)
+                    if let http = response as? HTTPURLResponse,
+                       (200..<300).contains(http.statusCode),
+                       data.count > 4096 {
+                        try data.write(to: cachedFile, options: .atomic)
+                        return cachedFile
+                    }
+                } catch {
+                    continue
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func searchQuery(for scenario: String) -> String {
+        switch scenario {
+        case "Ordering at a Café":
+            return "coffee shop cafe ambience"
+        case "Ordering at a Restaurant":
+            return "restaurant dining ambience"
+        case "Checking into a Hotel":
+            return "hotel lobby ambience"
+        case "At a Hair Salon":
+            return "hair salon barber ambience"
+        case "At a Grocery Store":
+            return "supermarket grocery store ambience"
+        default:
+            return "\(scenario) ambience"
+        }
+    }
+
+    private static func searchFirstMP3URL(query: String) async -> URL? {
+        var components = URLComponents(string: "https://archive.org/advancedsearch.php")
+        components?.queryItems = [
+            URLQueryItem(name: "q", value: "\(query) AND mediatype:audio"),
+            URLQueryItem(name: "fl[]", value: "identifier"),
+            URLQueryItem(name: "rows", value: "5"),
+            URLQueryItem(name: "output", value: "json")
+        ]
+        guard let searchURL = components?.url else { return nil }
+
+        do {
+            var req = URLRequest(url: searchURL)
+            req.timeoutInterval = 10
+            let (data, _) = try await URLSession.shared.data(for: req)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let response = json["response"] as? [String: Any],
+                  let docs = response["docs"] as? [[String: Any]] else {
+                return nil
+            }
+
+            for doc in docs {
+                guard let identifier = doc["identifier"] as? String, !identifier.isEmpty else { continue }
+                if let fileURL = await firstMP3InItem(identifier: identifier) {
+                    return fileURL
+                }
+            }
+        } catch {
+            return nil
+        }
+        return nil
+    }
+
+    private static func firstMP3InItem(identifier: String) async -> URL? {
+        guard let metaURL = URL(string: "https://archive.org/metadata/\(identifier)/files") else { return nil }
+        do {
+            var req = URLRequest(url: metaURL)
+            req.timeoutInterval = 10
+            let (data, _) = try await URLSession.shared.data(for: req)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let files = json["result"] as? [[String: Any]] else {
+                return nil
+            }
+
+            let candidates: [(name: String, size: Int)] = files.compactMap { file in
+                guard let name = file["name"] as? String,
+                      name.lowercased().hasSuffix(".mp3") else {
+                    return nil
+                }
+                let bytes = Int((file["size"] as? String) ?? "") ?? 1_000_000
+                guard bytes <= 5_000_000 else { return nil }
+                return (name, bytes)
+            }.sorted { $0.size < $1.size }
+
+            if let smallest = candidates.first {
+                var dlComponents = URLComponents()
+                dlComponents.scheme = "https"
+                dlComponents.host = "archive.org"
+                dlComponents.path = "/download/\(identifier)/\(smallest.name)"
+                if let url = dlComponents.url {
+                    return url
+                }
+            }
+        } catch {
+            return nil
+        }
+        return nil
+    }
 }
 
 

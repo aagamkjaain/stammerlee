@@ -1,55 +1,51 @@
-"""Text-to-Speech synthesis for Dial Scene using Kokoro-82M ONNX."""
+"""Kokoro ONNX text-to-speech helper for Dial Scene."""
 
 from __future__ import annotations
 
-from functools import lru_cache
 import io
-import os
 from pathlib import Path
-import shutil
-import urllib.request
+from typing import Optional
 
-from kokoro_onnx import Kokoro
 import soundfile as sf
 
-DEFAULT_KOKORO_MODEL_PATH = os.getenv("KOKORO_MODEL_PATH", "checkpoints/kokoro-v1.0.onnx")
-DEFAULT_KOKORO_VOICES_PATH = os.getenv("KOKORO_VOICES_PATH", "checkpoints/voices-v1.0.bin")
+try:
+    from kokoro_onnx import Kokoro
+except ImportError:
+    Kokoro = None  # type: ignore[assignment,misc]
 
-KOKORO_MODEL_URL = os.getenv(
-    "KOKORO_MODEL_URL",
-    "https://huggingface.co/speaches-ai/Kokoro-82M-v1.0-ONNX-int8/resolve/main/model.onnx",
-)
-KOKORO_VOICES_URL = os.getenv(
-    "KOKORO_VOICES_URL",
-    "https://huggingface.co/speaches-ai/Kokoro-82M-v1.0-ONNX-int8/resolve/main/voices.bin",
-)
+_CHECKPOINTS_DIR = Path(__file__).resolve().parent / "checkpoints"
+_MODEL_PATH = _CHECKPOINTS_DIR / "kokoro-v1.0.onnx"
+_VOICES_PATH = _CHECKPOINTS_DIR / "voices-v1.0.bin"
 
-
-def _ensure_file(path_str: str, url: str) -> Path:
-    target = Path(path_str)
-    if target.exists() and target.stat().st_size > 0:
-        return target
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_suffix(target.suffix + ".tmp")
-    with urllib.request.urlopen(url, timeout=300) as resp, open(tmp_path, "wb") as out:
-        shutil.copyfileobj(resp, out)
-    tmp_path.replace(target)
-    return target
+_kokoro_instance: Optional["Kokoro"] = None
 
 
-@lru_cache(maxsize=1)
-def load_tts_resources() -> Kokoro:
-    model_path = _ensure_file(DEFAULT_KOKORO_MODEL_PATH, KOKORO_MODEL_URL)
-    voices_path = _ensure_file(DEFAULT_KOKORO_VOICES_PATH, KOKORO_VOICES_URL)
-    return Kokoro(str(model_path), str(voices_path))
+def _get_kokoro() -> "Kokoro":
+    global _kokoro_instance
+    if Kokoro is None:
+        raise RuntimeError("kokoro-onnx is not installed. Run: pip install kokoro-onnx soundfile")
+    if not _MODEL_PATH.exists() or not _VOICES_PATH.exists():
+        raise FileNotFoundError(
+            f"Kokoro checkpoints missing in {_CHECKPOINTS_DIR} "
+            "(expected kokoro-v1.0.onnx and voices-v1.0.bin)."
+        )
+    if _kokoro_instance is None:
+        _kokoro_instance = Kokoro(str(_MODEL_PATH), str(_VOICES_PATH))
+    return _kokoro_instance
 
 
-def synthesize_wav_bytes(text: str, voice: str = "af_heart", speed: float = 1.0) -> bytes:
-    cleaned = text.strip()
-    if not cleaned:
+def synthesize_wav_bytes(
+    text: str,
+    voice: str = "af_heart",
+    speed: float = 1.0,
+    lang: str = "en-us",
+) -> bytes:
+    """Synthesize speech with Kokoro ONNX and return WAV bytes."""
+    clean_text = (text or "").strip()
+    if not clean_text:
         raise ValueError("Text must not be empty.")
-    kokoro = load_tts_resources()
-    samples, sample_rate = kokoro.create(cleaned, voice=voice, speed=speed, lang="en-us")
+    kokoro = _get_kokoro()
+    samples, sample_rate = kokoro.create(clean_text, voice=voice, speed=speed, lang=lang)
     buf = io.BytesIO()
-    sf.write(buf, samples, sample_rate, format="WAV", subtype="PCM_16")
+    sf.write(buf, samples, sample_rate, format="WAV")
     return buf.getvalue()
