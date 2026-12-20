@@ -16,8 +16,8 @@ public struct ProlongedPracticeView: View {
     @State private var fetchedPrompts: [ProlongedSpeechPrompt] = []
     @State private var isLoading: Bool = true
     @State private var errorMessage: String?
-    @State private var alignmentScores: [Double] = []
-    @State private var prolongedHits: Int = 0
+    @State private var currentPromptAttempts: [Int: Int] = [:]
+    @State private var earnedCredits: [Int: Double] = [:]
 
     private var isSentences: Bool {
         state.selectedDifficulty == "Sentences"
@@ -54,13 +54,15 @@ public struct ProlongedPracticeView: View {
                         if state.selectedDifficulty == "Words" {
                             state.hasAttemptedProlongedEasy = true
                         }
-                        if !alignmentScores.isEmpty {
-                            let avg = alignmentScores.reduce(0, +) / Double(alignmentScores.count)
-                            state.lastProlongedScore = (avg * 10).rounded() / 10
-                            state.lastProlongedFeedback = "\(prolongedHits) of \(alignmentScores.count) prompts clearly prolonged."
+                        let total = max(fetchedPrompts.count, 1)
+                        if !earnedCredits.isEmpty || !currentPromptAttempts.isEmpty {
+                            let sumCredits = earnedCredits.values.reduce(0, +)
+                            let score = min(10.0, max(0.0, (sumCredits / Double(total)) * 10.0))
+                            state.lastProlongedScore = (score * 10.0).rounded() / 10.0
+                            state.lastProlongedFeedback = "\(earnedCredits.count) of \(total) words spoken smoothly."
                         } else {
-                            state.lastProlongedScore = nil
-                            state.lastProlongedFeedback = nil
+                            state.lastProlongedScore = 0.0
+                            state.lastProlongedFeedback = "No words were spoken during this session."
                         }
                         state.navigate(to: .prolongedAnalysis)
                     },
@@ -75,13 +77,23 @@ public struct ProlongedPracticeView: View {
                                 targetText: canonical
                             )
                             if res.isProlonged {
-                                alignmentScores.append(res.score)
-                                prolongedHits += 1
+                                let fails = currentPromptAttempts[index, default: 0]
+                                let credit = max(0.55, 1.0 - Double(fails) * 0.15)
+                                earnedCredits[index] = credit
+                            } else {
+                                currentPromptAttempts[index, default: 0] += 1
                             }
                             return (res.isProlonged, "\(res.feedback) (\(Int(res.maxVowelMs))ms start)")
                         } catch {
                             return (false, "Alignment server offline — check stutter_api")
                         }
+                    },
+                    onPromptSkipped: { index, _ in
+                        guard index < fetchedPrompts.count else { return }
+                        let words = fetchedPrompts[index].canonical
+                            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                            .filter { !$0.isEmpty }
+                        state.recordDifficultWords(words)
                     }
                 )
             }
@@ -305,14 +317,7 @@ public struct ProlongedAnalysisView: View {
         if let realScore = state.lastProlongedScore {
             return String(format: "%.1f", realScore)
         }
-        switch level {
-        case "Paragraphs":
-            return "7.9"
-        case "Sentences":
-            return "8.5"
-        default:
-            return "8.8"
-        }
+        return "0.0"
     }
 
     public var body: some View {
@@ -324,15 +329,15 @@ public struct ProlongedAnalysisView: View {
             ExerciseAnalysisSkeletonView(
                 scoreText: scoreText,
                 maxScoreText: "/ 10",
-                subtitle: state.lastProlongedFeedback ?? "Great job completing your prolonged speech session!",
+                subtitle: state.lastProlongedFeedback ?? "No words were spoken during this session.",
                 onDone: {
-                    let score = Double(scoreText) ?? 8.8
+                    let score = Double(scoreText) ?? 0.0
                     state.recordProlongedScore(difficulty: level, score: score)
                     state.navigate(to: .homeDashboard)
                 }
             )
             .onAppear {
-                let score = Double(scoreText) ?? 8.8
+                let score = Double(scoreText) ?? 0.0
                 state.recordProlongedScore(difficulty: level, score: score)
             }
         }

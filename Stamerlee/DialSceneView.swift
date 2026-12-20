@@ -27,7 +27,7 @@ public struct DialChatMessage: Identifiable, Equatable {
 // MARK: - Dial Scene Conversation Engine (Apple FoundationModels + Speech + TTS)
 @MainActor
 @Observable
-public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDelegate {
+public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     public var messages: [DialChatMessage] = []
     public var liveTranscript: String = ""
     public var isListening: Bool = false
@@ -50,7 +50,12 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     }
     #endif
 
-    private let speechSynthesizer = AVSpeechSynthesizer()
+    private var speechSynthesizer = AVSpeechSynthesizer()
+    private var ttsPlayer: AVAudioPlayer?
+    private var ttsTask: Task<Void, Never>?
+    private var currentTurnAudioFile: AVAudioFile?
+    private var currentTurnURL: URL?
+    private var recordedTurnURLs: [URL] = []
     private var audioEngine: AVAudioEngine?
     private var hasInstalledTap: Bool = false
     private var speechRecognizer: SFSpeechRecognizer? = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
@@ -58,6 +63,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     private var recognitionTask: SFSpeechRecognitionTask?
     private var listeningSetupTask: Task<Void, Never>?
     private var replyTask: Task<Void, Never>?
+    private var autoStopSilenceTask: Task<Void, Never>?
+    private var lastTranscriptChangeTime: Date = .distantPast
 
     public override init() {
         super.init()
@@ -110,8 +117,14 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     public func stopAllAudio() {
         listeningSetupTask?.cancel()
         listeningSetupTask = nil
+        autoStopSilenceTask?.cancel()
+        autoStopSilenceTask = nil
         replyTask?.cancel()
         replyTask = nil
+        ttsTask?.cancel()
+        ttsTask = nil
+        ttsPlayer?.stop()
+        ttsPlayer = nil
         isListening = false
         stopRecordingCleanup()
         if speechSynthesizer.isSpeaking {
@@ -143,10 +156,14 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 
     public func startListening() {
         guard !isListening else { return }
+        ttsTask?.cancel()
+        ttsTask = nil
+        ttsPlayer?.stop()
+        ttsPlayer = nil
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
-            isBotSpeaking = false
         }
+        isBotSpeaking = false
 
         liveTranscript = ""
         isListening = true
@@ -170,11 +187,30 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
     }
 
+    public func startListeningWithAutoStop() {
+        startListening()
+        autoStopSilenceTask?.cancel()
+        autoStopSilenceTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled && self.isListening {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled, self.isListening else { break }
+                if !self.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   Date().timeIntervalSince(self.lastTranscriptChangeTime) >= 1.1 {
+                    self.stopListeningAndSend()
+                    break
+                }
+            }
+        }
+    }
+
     public func stopListeningAndSend() {
         guard isListening else { return }
         isListening = false
         listeningSetupTask?.cancel()
         listeningSetupTask = nil
+        autoStopSilenceTask?.cancel()
+        autoStopSilenceTask = nil
 
         // Stop audio engine input and signal endAudio so SFSpeechRecognizer flushes final words
         stopAudioInputOnly()
@@ -182,15 +218,26 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 
         replyTask?.cancel()
         replyTask = Task { @MainActor in
-            // Wait up to 450ms for SFSpeechRecognizer to deliver final words after endAudio()
-            for _ in 0..<9 {
+            // Wait up to 600ms for SFSpeechRecognizer to deliver final words after endAudio()
+            for _ in 0..<12 {
                 try? await Task.sleep(for: .milliseconds(50))
                 if Task.isCancelled { return }
             }
 
-            let userText = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            var userText = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             stopRecordingCleanup()
             liveTranscript = ""
+
+            // Fallback: if SFSpeechRecognizer returned nothing, transcribe the recorded turn via stutter_api
+            if userText.isEmpty, let lastURL = recordedTurnURLs.last {
+                if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: lastURL) {
+                    let whisperText = result.transcript.map(\.word).joined(separator: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !whisperText.isEmpty {
+                        userText = whisperText
+                    }
+                }
+            }
 
             guard !userText.isEmpty else {
                 statusHint = "Didn't catch any speech—tap the mic and speak aloud"
@@ -285,11 +332,16 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         stopRecordingCleanup()
 
         if speechRecognizer == nil || !(speechRecognizer?.isAvailable ?? false) {
-            speechRecognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+            let current = SFSpeechRecognizer(locale: Locale.current)
+            if let current, current.isAvailable {
+                speechRecognizer = current
+            } else {
+                speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+            }
         }
 
         let audioSession = AVAudioSession.sharedInstance()
-        try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP, .allowAirPlay])
+        try audioSession.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 
         guard audioSession.isInputAvailable, audioSession.sampleRate > 0 else {
@@ -316,8 +368,15 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         self.recognitionRequest = request
         self.audioEngine = engine
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak request] buffer, _ in
+        let turnURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dialscene-\(UUID().uuidString).wav")
+        let audioFile = try? AVAudioFile(forWriting: turnURL, settings: recordingFormat.settings)
+        self.currentTurnAudioFile = audioFile
+        self.currentTurnURL = audioFile != nil ? turnURL : nil
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak request, weak audioFile] buffer, _ in
             request?.append(buffer)
+            try? audioFile?.write(from: buffer)
         }
         self.hasInstalledTap = true
 
@@ -331,6 +390,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
                 if !transcript.isEmpty {
                     Task { @MainActor in
                         self.liveTranscript = transcript
+                        self.lastTranscriptChangeTime = Date()
                     }
                 }
             }
@@ -349,7 +409,62 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
         audioEngine = nil
         hasInstalledTap = false
+        currentTurnAudioFile = nil
+        if let url = currentTurnURL {
+            recordedTurnURLs.append(url)
+            currentTurnURL = nil
+        }
         recognitionRequest?.endAudio()
+    }
+
+    @MainActor
+    public func analyzeRecordedTurns(using state: AppState) async -> (scoreText: String?, stutteredWords: [String], subtitle: String?) {
+        let urls = recordedTurnURLs
+        recordedTurnURLs.removeAll()
+        guard !urls.isEmpty else {
+            return ("0.0", [], "No speech was detected during this conversation.")
+        }
+
+        var allStutteredWords: [String] = []
+        var seen = Set<String>()
+        var totalWordsSpoken = 0
+        var totalEvents = 0
+        var anySucceeded = false
+
+        for url in urls {
+            if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: url) {
+                anySucceeded = true
+                totalEvents += result.summary.stutterEvents
+                totalWordsSpoken += result.transcript.count
+                let newWords = state.recordDetectedStutterWords(from: result)
+                for word in newWords {
+                    let key = word.lowercased()
+                    if !seen.contains(key) {
+                        seen.insert(key)
+                        allStutteredWords.append(word)
+                    }
+                }
+            }
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        guard anySucceeded else {
+            return ("0.0", [], "Conversation complete! (Start stutter_api to analyze fluency.)")
+        }
+
+        guard totalWordsSpoken > 0 else {
+            return ("0.0", [], "No speech was detected during this conversation.")
+        }
+
+        let smooth = AppState.smoothScore(
+            stutteredWordCount: allStutteredWords.count,
+            totalWordsSpoken: totalWordsSpoken
+        )
+        let scoreStr = String(format: "%.1f", smooth)
+        let subtitle = allStutteredWords.isEmpty
+            ? "No stutters detected (\(totalEvents) events). Great fluency!"
+            : "Stuttered words (\(allStutteredWords.count)/\(max(totalWordsSpoken, allStutteredWords.count)) words) added to BeatBuddy:"
+        return (scoreStr, allStutteredWords, subtitle)
     }
 
     private func stopRecordingCleanup() {
@@ -359,19 +474,15 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         recognitionTask = nil
     }
 
-    // MARK: - Bot Text-to-Speech (AVSpeechSynthesizer)
+    // MARK: - Bot Text-to-Speech (Kokoro TTS primary, AVSpeechSynthesizer fallback)
     private func speakBotText(_ text: String) {
         guard isVoiceOutputEnabled else { return }
+        ttsTask?.cancel()
+        ttsTask = nil
+        ttsPlayer?.stop()
+        ttsPlayer = nil
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
-        }
-
-        do {
-            let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch {
-            // Continue silently if audio session fails
         }
 
         // Strip emojis so TTS doesn't read emoji names out loud
@@ -383,14 +494,70 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 
         guard !spokenString.isEmpty else { return }
 
+        isBotSpeaking = true
+        ttsTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let wavData = try await StutterDetectorClient().synthesizeSpeech(text: spokenString)
+                guard !Task.isCancelled, self.isVoiceOutputEnabled else {
+                    self.isBotSpeaking = false
+                    return
+                }
+                self.configurePlaybackAudioSession()
+                let player = try AVAudioPlayer(data: wavData)
+                player.delegate = self
+                player.prepareToPlay()
+                self.ttsPlayer = player
+                if !player.play() {
+                    self.speakWithAppleFallback(spokenString)
+                }
+            } catch {
+                guard !Task.isCancelled, self.isVoiceOutputEnabled else {
+                    self.isBotSpeaking = false
+                    return
+                }
+                self.speakWithAppleFallback(spokenString)
+            }
+        }
+    }
+
+    private func configurePlaybackAudioSession() {
+        do {
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            // Continue silently if audio session fails
+        }
+    }
+
+    private func speakWithAppleFallback(_ spokenString: String) {
+        configurePlaybackAudioSession()
         let utterance = AVSpeechUtterance(string: spokenString)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        let enVoices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en-US") }
+        utterance.voice = enVoices.first(where: { $0.quality == .premium })
+            ?? enVoices.first(where: { $0.quality == .enhanced })
+            ?? AVSpeechSynthesisVoice(language: "en-US")
         utterance.rate = 0.50
         utterance.pitchMultiplier = 1.02
         utterance.postUtteranceDelay = 0.05
 
         isBotSpeaking = true
         speechSynthesizer.speak(utterance)
+    }
+
+    nonisolated public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            self.isBotSpeaking = false
+            self.ttsPlayer = nil
+        }
+    }
+
+    nonisolated public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor in
+            self.isBotSpeaking = false
+            self.ttsPlayer = nil
+        }
     }
 
     nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
@@ -504,7 +671,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 
     private static func initialGreeting(for scenario: String, isIntroDemo: Bool) -> String {
         if isIntroDemo {
-            return "Hi! How are you doing today?"
+            return "Welcome to Dial Scene! You'll practice real-life phone calls with me at your own pace. Are you ready and excited to begin?"
         }
         switch scenario {
         case "Ordering at a Restaurant":
@@ -856,9 +1023,10 @@ public struct DialSceneIntroView: View {
         }
     }
 
-    // MARK: - Step 3: Interactive Call Conversation Demo (Powered by LanguageModelSession + Voice)
+    // MARK: - Step 3: Interactive Intro Demo (Hands-Free: Bot Explains & Listens Automatically)
     private func conversationContent(w: CGFloat, h: CGFloat) -> some View {
-        let isDemoFinished = introEngine.userTurnCount >= 2 && !introEngine.isBotThinking && !introEngine.isListening
+        let isDemoFinished = introEngine.userTurnCount >= 1 && !introEngine.isBotThinking && !introEngine.isListening && !introEngine.isBotSpeaking
+        let hasPermissionIssue = introEngine.statusHint.contains("Settings") || introEngine.statusHint.contains("Microphone unavailable")
 
         return VStack(spacing: 0) {
             Spacer()
@@ -875,7 +1043,7 @@ public struct DialSceneIntroView: View {
 
                         if introEngine.isListening {
                             chatBubble(
-                                text: introEngine.liveTranscript.isEmpty ? "Listening... speak now" : introEngine.liveTranscript,
+                                text: introEngine.liveTranscript.isEmpty ? "Listening... say yes when you're ready" : introEngine.liveTranscript,
                                 isUser: true
                             )
                             .opacity(0.88)
@@ -909,39 +1077,45 @@ public struct DialSceneIntroView: View {
 
             Spacer()
 
-            // Dynamic Microphone Prompt & Button or Continue Button (Constant bottom position)
-            if isDemoFinished {
-                VStack(spacing: 16) {
+            VStack(spacing: 14) {
+                if hasPermissionIssue {
                     DialGlassActionButton(title: "Continue") {
                         introEngine.stopAllAudio()
                         goToStep(.wellDone)
                     }
+                    .padding(.horizontal, 24)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 36)
-            } else {
-                VStack(spacing: 0) {
-                    // Universal Purple Glass Microphone Control
-                    UniversalMicrophoneButton(
-                        isListening: introEngine.isListening,
-                        disabled: introEngine.isBotThinking
-                    ) {
-                        introEngine.toggleMicrophone()
-                    }
 
-                    // Instructions cue
-                    Text(micPromptText)
-                        .font(.system(size: 14, weight: .regular, design: .rounded))
-                        .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 16)
-                        .padding(.bottom, 48)
-                }
+                Text(micPromptText)
+                    .font(.system(size: 14, weight: .regular, design: .rounded))
+                    .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
             }
+            .padding(.bottom, 48)
         }
         .onAppear {
             introEngine.startScenario("Quick Demo", isIntroDemo: true)
+        }
+        .onChange(of: introEngine.isBotSpeaking) { wasSpeaking, isSpeaking in
+            if wasSpeaking && !isSpeaking && introEngine.userTurnCount == 0 && !introEngine.isListening && !introEngine.isBotThinking {
+                introEngine.startListeningWithAutoStop()
+            } else if isDemoFinished {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(500))
+                    introEngine.stopAllAudio()
+                    goToStep(.wellDone)
+                }
+            }
+        }
+        .onChange(of: isDemoFinished) { _, finished in
+            if finished {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    introEngine.stopAllAudio()
+                    goToStep(.wellDone)
+                }
+            }
         }
         .onDisappear {
             introEngine.stopAllAudio()
@@ -949,16 +1123,18 @@ public struct DialSceneIntroView: View {
     }
 
     private var micPromptText: String {
-        if introEngine.isListening {
-            return "Listening... Tap mic when you finish speaking"
+        if introEngine.isBotSpeaking {
+            return "Listen to the caller..."
+        } else if introEngine.isListening {
+            return "Mic is open — say yes when you're ready"
         } else if introEngine.isBotThinking {
             return "Caller is replying..."
-        } else if introEngine.userTurnCount == 0 {
-            return "Tap mic and reply naturally (e.g., \"I'm doing well, thank you!\")"
-        } else if introEngine.userTurnCount == 1 {
-            return "Tap mic and reply (e.g., \"Yes, ready to practice!\")"
+        } else if introEngine.statusHint.contains("Didn't catch") {
+            return "Didn't catch that — say yes when you're ready"
+        } else if introEngine.statusHint.contains("Microphone") || introEngine.statusHint.contains("Settings") {
+            return introEngine.statusHint
         } else {
-            return "Call completed! Good job."
+            return "Starting conversation..."
         }
     }
 
@@ -1309,6 +1485,10 @@ public struct DialSceneView: View {
     @State private var stage: Stage
     @State private var engine = DialSceneConversationEngine()
     @State private var selectedAnalysisWords: Set<String> = []
+    @State private var isAnalyzingCall: Bool = false
+    @State private var computedScoreText: String?
+    @State private var detectedWordsInSession: [String] = []
+    @State private var analysisSubtitle: String?
 
     private enum Stage {
         case intro
@@ -1549,13 +1729,18 @@ public struct DialSceneView: View {
                 )
 
                 ZStack {
-                    if engine.userTurnCount >= 1 {
+                    if isAnalyzingCall {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .tint(.white)
+                            Text("Analyzing conversation...")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else if engine.userTurnCount >= 1 {
                         PrimaryActionButton(title: "Finish") {
-                            engine.stopAllAudio()
-                            state.hasAttemptedDialScene = true
-                            state.hasCompletedDialScene = true
-                            state.recordPracticeActivity()
-                            stage = .analysis
+                            Task { await finishCallAndAnalyze() }
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
@@ -1595,14 +1780,32 @@ public struct DialSceneView: View {
         }
     }
 
+    @MainActor
+    private func finishCallAndAnalyze() async {
+        engine.stopAllAudio()
+        isAnalyzingCall = true
+        let outcome = await engine.analyzeRecordedTurns(using: state)
+        computedScoreText = outcome.scoreText
+        detectedWordsInSession = outcome.stutteredWords
+        analysisSubtitle = outcome.subtitle
+        if !outcome.stutteredWords.isEmpty {
+            selectedAnalysisWords = state.beatBuddySelectedWords
+        }
+        let finalScore = Double(computedScoreText ?? "0.0") ?? 0.0
+        state.recordExerciseScore(.dialScene, score: finalScore)
+        isAnalyzingCall = false
+        state.completeDialScene()
+        stage = .analysis
+    }
+
     private var analysisView: some View {
         ExerciseAnalysisSkeletonView(
-            scoreText: "8.4",
+            scoreText: computedScoreText ?? "0.0",
             maxScoreText: "/ 10",
-            subtitle: "Great job completing your conversation session!",
+            subtitle: analysisSubtitle ?? "Great job completing your conversation session!",
             affirmation: "Great progress today!",
-            wordsList: engine.practicedWords.isEmpty ? sampleWords : engine.practicedWords,
-            selectedWords: $selectedAnalysisWords,
+            wordsList: detectedWordsInSession.isEmpty ? (engine.practicedWords.isEmpty ? sampleWords : engine.practicedWords) : detectedWordsInSession,
+            selectedWords: detectedWordsInSession.isEmpty ? $selectedAnalysisWords : $state.beatBuddySelectedWords,
             onDone: {
                 state.navigate(to: .homeDashboard)
             }

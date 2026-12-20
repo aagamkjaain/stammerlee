@@ -12,6 +12,8 @@ public struct NarrationPracticeView: View {
     @State private var isListening = false
     @State private var isAnalyzingSpeech = false
     @State private var recordedAudioURL: URL?
+    @State private var detectedWordsInSession: [String] = []
+    @State private var computedScoreText: String?
     @State private var speechAnalysisSubtitle: String?
     @State private var audioRecorder = SpeechAudioRecorder()
     @State private var generatedQuestion: String?
@@ -181,9 +183,11 @@ public struct NarrationPracticeView: View {
 
     private var analysisView: some View {
         ExerciseAnalysisSkeletonView(
-            scoreText: scoreText,
+            scoreText: computedScoreText ?? scoreText,
             maxScoreText: "/ 10",
             subtitle: speechAnalysisSubtitle ?? "Great job completing your narration session!",
+            wordsList: detectedWordsInSession,
+            selectedWords: $state.beatBuddySelectedWords,
             onDone: {
                 state.navigate(to: .homeDashboard)
             }
@@ -223,19 +227,34 @@ public struct NarrationPracticeView: View {
             do {
                 let result = try await StutterDetectorClient().analyzeAudio(fileURL: url)
                 let newWords = state.recordDetectedStutterWords(from: result)
-                if !newWords.isEmpty {
-                    speechAnalysisSubtitle = "Added to BeatBuddy: \(newWords.joined(separator: ", "))"
+                detectedWordsInSession = newWords
+                let totalWords = result.transcript.count
+                let smooth = AppState.smoothScore(
+                    stutteredWordCount: newWords.count,
+                    totalWordsSpoken: totalWords
+                )
+                computedScoreText = String(format: "%.1f", smooth)
+                if totalWords == 0 {
+                    speechAnalysisSubtitle = "No speech detected during this session."
+                } else if !newWords.isEmpty {
+                    speechAnalysisSubtitle = "Stuttered words (\(newWords.count)/\(max(totalWords, newWords.count)) words) added to BeatBuddy:"
                 } else {
                     speechAnalysisSubtitle = "No stutters detected (\(result.summary.stutterEvents) events). Great fluency!"
                 }
             } catch {
-                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to sync words to BeatBuddy.)"
+                computedScoreText = "0.0"
+                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to analyze fluency.)"
             }
             try? FileManager.default.removeItem(at: url)
             recordedAudioURL = nil
             isAnalyzingSpeech = false
+        } else {
+            computedScoreText = "0.0"
+            speechAnalysisSubtitle = "No speech detected during this session."
         }
 
+        let finalScore = Double(computedScoreText ?? "0.0") ?? 0.0
+        state.recordExerciseScore(.narration, score: finalScore)
         state.completeNarration()
         withAnimation(.easeInOut(duration: 0.25)) {
             showAnalysis = true
@@ -361,36 +380,57 @@ enum NarrationQuestionGenerator {
                 throw NarrationQuestionError.modelUnavailable
             }
 
+            let themes: [String]
             let levelGuidance: String
             switch difficulty {
             case "Medium":
-                levelGuidance = "Ask for a descriptive story or sequence of events from their life or imagination that takes 2–3 minutes to explain clearly."
+                themes = [
+                    "a memorable trip or adventure",
+                    "a challenge you overcame",
+                    "a skill you worked hard to learn",
+                    "a proud moment or achievement",
+                    "a family tradition you cherish",
+                    "an unexpected change of plans"
+                ]
+                levelGuidance = "Ask a natural, engaging question about a personal experience or story with a clear beginning, middle, and end."
             case "Hard":
-                levelGuidance = "Ask a deep, reflective, or thought-provoking open-ended question with multiple angles so the speaker can build a rich 2–3 minute response."
+                themes = [
+                    "a time you changed your mind about something important",
+                    "the best advice you would give your younger self",
+                    "a mistake that taught you a valuable lesson",
+                    "how a person shaped who you are today",
+                    "a difficult decision you had to make",
+                    "what success means to you personally"
+                ]
+                levelGuidance = "Ask a thoughtful, grounded, open-ended question that invites deep reflection and multiple real-life examples."
             default:
-                levelGuidance = "Ask an approachable, warm, everyday open-ended question that invites a relaxed 2–3 minute personal response."
+                themes = [
+                    "your favorite weekend routine",
+                    "a favorite meal or comfort food",
+                    "a happy childhood memory",
+                    "a hobby you really enjoy",
+                    "a place where you feel most relaxed",
+                    "a friend or family member who makes you laugh"
+                ]
+                levelGuidance = "Ask a warm, simple, everyday question that anyone can comfortably talk about for 2–3 minutes."
             }
+
+            let chosenTheme = themes.randomElement() ?? "a memorable personal experience"
 
             let session = LanguageModelSession(
                 instructions: """
-                You are a speech-therapy coach creating a concise narration prompt.
-                Output ONLY ONE short, meaningful question (under 18 words, 1 sentence) that invites a 2–3 minute personal story or reflection.
+                You are a supportive speech-therapy coach creating a natural conversation prompt.
+                Output ONLY ONE clear, relatable, everyday question (under 18 words, 1 sentence) that invites a 2–3 minute personal story.
                 \(levelGuidance)
                 Rules:
                 - Maximum 18 words. One sentence ending with a question mark.
+                - Keep it grounded in real life—never surreal, bizarre, or overly abstract.
                 - No preamble ("I'd love to hear...", "Feel free to..."), no follow-up sentences, no quotes, no bullets.
                 """
             )
 
-            let randomWords = (try? await ProlongedSpeechAPIService.fetchRandomWords(count: 3)) ?? []
-            let entropy = UUID().uuidString.prefix(8)
-            let prompt: String
-            if randomWords.isEmpty {
-                prompt = "Ask one concise, meaningful question (max 18 words) for a 2–3 minute story (variation \(entropy))."
-            } else {
-                prompt = "Ask one concise, meaningful question (max 18 words) inspired by \(randomWords.joined(separator: ", ")) for a 2–3 minute story (variation \(entropy))."
-            }
-            let options = GenerationOptions(temperature: 0.75, maximumResponseTokens: 45)
+            let prompt = "Ask one natural, relatable question (max 18 words) about \(chosenTheme)."
+            let options = GenerationOptions(temperature: 0.65, maximumResponseTokens: 45)
             let response = try await session.respond(to: prompt, options: options)
             var cleaned = response.content
                 .trimmingCharacters(in: .whitespacesAndNewlines)

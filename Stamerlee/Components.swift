@@ -166,13 +166,13 @@ public struct PrimaryActionButton: View {
 public enum SocialAuthType {
     case apple
     case google
-    case email
+//    case email
     
     var title: String {
         switch self {
         case .apple: return "Continue with Apple"
         case .google: return "Continue with Google"
-        case .email: return "Continue with Email"
+//        case .email: return "Continue with Email"
         }
     }
 }
@@ -241,12 +241,10 @@ public struct SocialAuthRow: View {
             Image("googlesvg")
                 .resizable()
                 .frame(width: 20, height: 20)
-    
-            
-        case .email:
-            Image(systemName: "envelope")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(StamerleeTheme.primaryBlue)
+//        case .email:
+//            Image(systemName: "envelope")
+//                .font(.system(size: 17, weight: .semibold))
+//                .foregroundStyle(StamerleeTheme.primaryBlue)
         }
     }
 }
@@ -881,6 +879,7 @@ public struct ExerciseAnalysisSkeletonView: View {
                 .ignoresSafeArea()
         }
         .onAppear {
+            AppSoundEffectPlayer.shared.play("analysissound")
             withAnimation(.spring(response: 0.55, dampingFraction: 0.8)) {
                 starAppeared = true
             }

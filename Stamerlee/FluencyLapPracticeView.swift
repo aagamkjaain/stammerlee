@@ -1,9 +1,11 @@
 import SwiftUI
+import Speech
+import AVFoundation
 
 public struct FluencyLapPracticeView: View {
     @Bindable public var state: AppState
     @State private var showAnalysis: Bool = false
-    @State private var scoredWords: Int = 40
+    @State private var scoredWords: Int = 0
     @State private var spokenWordsCount: Int = 0
     @State private var fetchedWords: [String] = []
     @State private var isLoading: Bool = true
@@ -11,6 +13,19 @@ public struct FluencyLapPracticeView: View {
 
     public init(state: AppState) {
         self.state = state
+    }
+
+    private var analysisSubtitle: String {
+        guard spokenWordsCount > 0 else {
+            return "No words were spoken during this session."
+        }
+        return "You spoke \(spokenWordsCount) \(spokenWordsCount == 1 ? "word" : "words") in 60 seconds."
+    }
+
+    private var analysisAffirmation: String {
+        if spokenWordsCount >= 10 { return "Awesome pace today!!" }
+        if spokenWordsCount > 0 { return "Great effort today!!" }
+        return "Try again whenever you're ready!"
     }
 
     public var body: some View {
@@ -23,10 +38,10 @@ public struct FluencyLapPracticeView: View {
 
                     ExerciseAnalysisSkeletonView(
                         scoreText: "\(scoredWords)",
-                        scoreUnitText: "WORDS",
-                        highScoreText: "HIGH SCORE: \(state.fluencyLapPersonalBest > 0 ? state.fluencyLapPersonalBest : 56) WORDS",
-                        subtitle: "Great job completing your fluency lap session!",
-                        affirmation: "You did great today!!",
+                        scoreUnitText: scoredWords == 1 ? "WORD" : "WORDS",
+                        highScoreText: "HIGH SCORE: \(state.fluencyLapPersonalBest) WORDS",
+                        subtitle: analysisSubtitle,
+                        affirmation: analysisAffirmation,
                         onDone: {
                             state.completeFluencyLap()
                             state.navigate(to: .homeDashboard, forward: false)
@@ -38,18 +53,14 @@ public struct FluencyLapPracticeView: View {
             } else if let errorMessage, fetchedWords.isEmpty {
                 errorView(message: errorMessage)
             } else {
-                SpeakPracticeScreen(
-                    prompts: fetchedWords,
-                    showBackgroundImages: true,
-                    timerDurationSeconds: 60,
-                    showProgressCounter: false,
-                    showMicrophonePrompt: false,
-                    loopPrompts: true,
+                FluencyLapHandsFreeView(
+                    words: fetchedWords,
+                    durationSeconds: 60,
                     onBack: {
                         state.navigate(to: .homeDashboard, forward: false)
                     },
-                    onFinish: {
-                        let completedCount = spokenWordsCount > 0 ? spokenWordsCount : 40
+                    onFinish: { completedCount in
+                        spokenWordsCount = completedCount
                         scoredWords = completedCount
                         state.fluencyLapPreviousWordCount = completedCount
                         if completedCount > state.fluencyLapPersonalBest {
@@ -57,9 +68,6 @@ public struct FluencyLapPracticeView: View {
                         }
                         state.completeFluencyLap()
                         showAnalysis = true
-                    },
-                    onWordsCompletedCount: { count in
-                        spokenWordsCount = count
                     }
                 )
             }
@@ -159,6 +167,359 @@ public struct FluencyLapPracticeView: View {
     }
 }
 
+private struct FluencyLapHandsFreeView: View {
+    let words: [String]
+    let durationSeconds: Int
+    let onBack: () -> Void
+    let onFinish: (Int) -> Void
+
+    @State private var currentWordIndex = 0
+    @State private var wordsCompleted = 0
+    @State private var timeRemaining: Int
+    @State private var timerTask: Task<Void, Never>?
+    @State private var detector = ContinuousWordDetector()
+    @State private var matchedWordOffset = 0
+    @State private var statusMessage: String?
+
+    init(
+        words: [String],
+        durationSeconds: Int = 60,
+        onBack: @escaping () -> Void,
+        onFinish: @escaping (Int) -> Void
+    ) {
+        self.words = words
+        self.durationSeconds = durationSeconds
+        self.onBack = onBack
+        self.onFinish = onFinish
+        _timeRemaining = State(initialValue: durationSeconds)
+    }
+
+    private var currentWord: String {
+        guard !words.isEmpty else { return "" }
+        return words[currentWordIndex % words.count]
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            StamerleeTheme.backgroundDark
+                .ignoresSafeArea()
+
+            BackgroundImagesDecorationView()
+
+            VStack(spacing: 0) {
+                HStack {
+                    BackNavButton(action: {
+                        stopSession()
+                        onBack()
+                    })
+                    Spacer()
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 12)
+
+                timerProgressBar
+
+                Spacer(minLength: 24)
+
+                VStack(spacing: 14) {
+                    Text(currentWord)
+                        .font(.system(size: 52, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .shadow(color: StamerleeTheme.primaryBlue.opacity(0.45), radius: 14)
+                        .multilineTextAlignment(.center)
+                        .id(currentWordIndex)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+
+                    if wordsCompleted == 0 {
+                        Text("Speak the word aloud")
+                            .font(.system(size: 16, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color(red: 205 / 255, green: 200 / 255, blue: 235 / 255))
+                    } else {
+                        Text("\(wordsCompleted) \(wordsCompleted == 1 ? "word" : "words") spoken")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(StamerleeTheme.accentPurpleLight)
+                    }
+
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 4)
+                    }
+                }
+
+                Spacer(minLength: 24)
+
+                PrimaryActionButton(title: "Finish") {
+                    finishSession()
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, 16)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            startSession()
+        }
+        .onDisappear {
+            stopSession()
+        }
+    }
+
+    private var timerProgressBar: some View {
+        VStack(spacing: 8) {
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "stopwatch.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(timeRemaining <= 10 ? Color(red: 255 / 255, green: 110 / 255, blue: 110 / 255) : Color(red: 180 / 255, green: 165 / 255, blue: 255 / 255))
+                    Text("\(timeRemaining)s")
+                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                        .foregroundStyle(timeRemaining <= 10 ? Color(red: 255 / 255, green: 120 / 255, blue: 120 / 255) : .white)
+                }
+
+                Spacer()
+
+                Text("60s Fluency Lap")
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color(red: 194 / 255, green: 192 / 255, blue: 218 / 255))
+            }
+
+            GeometryReader { geo in
+                let width = geo.size.width
+                let progress = CGFloat(durationSeconds - timeRemaining) / CGFloat(max(durationSeconds, 1))
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.12))
+                        .frame(height: 6)
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 160 / 255, green: 130 / 255, blue: 255 / 255),
+                                    Color(red: 90 / 255, green: 200 / 255, blue: 255 / 255)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(6, width * progress), height: 6)
+                        .animation(.linear(duration: 1.0), value: timeRemaining)
+                }
+            }
+            .frame(height: 6)
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+    }
+
+    private func startSession() {
+        timeRemaining = durationSeconds
+        matchedWordOffset = 0
+        timerTask?.cancel()
+        timerTask = Task { @MainActor in
+            while timeRemaining > 0 && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { break }
+                timeRemaining -= 1
+            }
+            if timeRemaining == 0 && !Task.isCancelled {
+                finishSession()
+            }
+        }
+
+        Task { @MainActor in
+            do {
+                try await detector.start(
+                    onTranscript: { transcript in
+                        handleTranscriptUpdate(transcript)
+                    },
+                    onRestart: {
+                        matchedWordOffset = 0
+                    }
+                )
+            } catch {
+                statusMessage = "Enable Microphone & Speech Recognition in Settings."
+            }
+        }
+    }
+
+    private func stopSession() {
+        timerTask?.cancel()
+        timerTask = nil
+        detector.stop()
+    }
+
+    private func finishSession() {
+        stopSession()
+        onFinish(wordsCompleted)
+    }
+
+    private func handleTranscriptUpdate(_ transcript: String) {
+        let target = Self.normalize(currentWord)
+        guard !target.isEmpty else { return }
+
+        let spokenTokens = transcript
+            .split(whereSeparator: { $0.isWhitespace })
+            .map { Self.normalize(String($0)) }
+            .filter { !$0.isEmpty }
+
+        guard spokenTokens.count > matchedWordOffset else { return }
+
+        for idx in matchedWordOffset..<spokenTokens.count {
+            if Self.matches(spokenTokens[idx], target: target) {
+                matchedWordOffset = idx + 1
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    wordsCompleted += 1
+                    currentWordIndex += 1
+                }
+                break
+            }
+        }
+    }
+
+    private static func normalize(_ word: String) -> String {
+        word.lowercased()
+            .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+    }
+
+    private static func matches(_ spoken: String, target: String) -> Bool {
+        if spoken == target { return true }
+        if target.count >= 4 && (spoken.contains(target) || target.contains(spoken)) {
+            return true
+        }
+        return levenshtein(spoken, target) <= 1
+    }
+
+    private static func levenshtein(_ a: String, _ b: String) -> Int {
+        let aChars = Array(a)
+        let bChars = Array(b)
+        if aChars.isEmpty { return bChars.count }
+        if bChars.isEmpty { return aChars.count }
+        var prev = Array(0...bChars.count)
+        for (i, ca) in aChars.enumerated() {
+            var curr = [i + 1]
+            for (j, cb) in bChars.enumerated() {
+                let cost = ca == cb ? 0 : 1
+                curr.append(min(prev[j + 1] + 1, curr[j] + 1, prev[j] + cost))
+            }
+            prev = curr
+        }
+        return prev[bChars.count]
+    }
+}
+
+@MainActor
+private final class ContinuousWordDetector {
+    private var audioEngine: AVAudioEngine?
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var speechRecognizer: SFSpeechRecognizer?
+    private var isRunning = false
+    private var onTranscript: ((String) -> Void)?
+    private var onRestart: (() -> Void)?
+
+    func start(onTranscript: @escaping (String) -> Void, onRestart: @escaping () -> Void) async throws {
+        self.onTranscript = onTranscript
+        self.onRestart = onRestart
+
+        let micGranted = await AVAudioApplication.requestRecordPermission()
+        guard micGranted else {
+            throw NSError(domain: "ContinuousWordDetector", code: 1)
+        }
+
+        let speechStatus = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status)
+            }
+        }
+        guard speechStatus == .authorized else {
+            throw NSError(domain: "ContinuousWordDetector", code: 2)
+        }
+
+        let current = SFSpeechRecognizer(locale: Locale.current)
+        let recognizer = (current?.isAvailable == true) ? current : SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        guard let recognizer, recognizer.isAvailable else {
+            throw NSError(domain: "ContinuousWordDetector", code: 3)
+        }
+        self.speechRecognizer = recognizer
+
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try session.setActive(true, options: .notifyOthersOnDeactivation)
+
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw NSError(domain: "ContinuousWordDetector", code: 4)
+        }
+
+        self.audioEngine = engine
+        self.isRunning = true
+
+        beginRecognitionTask()
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            self?.recognitionRequest?.append(buffer)
+        }
+
+        engine.prepare()
+        try engine.start()
+    }
+
+    private func beginRecognitionTask() {
+        guard isRunning, let speechRecognizer else { return }
+        recognitionTask?.cancel()
+        recognitionTask = nil
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        self.recognitionRequest = request
+
+        recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self else { return }
+            if let result {
+                let text = result.bestTranscription.formattedString
+                Task { @MainActor in
+                    self.onTranscript?(text)
+                    if result.isFinal && self.isRunning {
+                        self.onRestart?()
+                        self.beginRecognitionTask()
+                    }
+                }
+            } else if error != nil {
+                Task { @MainActor in
+                    if self.isRunning {
+                        self.onRestart?()
+                        self.beginRecognitionTask()
+                    }
+                }
+            }
+        }
+    }
+
+    func stop() {
+        isRunning = false
+        if let engine = audioEngine {
+            if engine.isRunning {
+                engine.stop()
+            }
+            engine.inputNode.removeTap(onBus: 0)
+        }
+        audioEngine = nil
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+        recognitionTask?.cancel()
+        recognitionTask = nil
+    }
+}
+
 public struct SpeakPracticeScreen: View {
     let prompts: [String]
     let smallHeaderPrompts: [String]?
@@ -171,8 +532,10 @@ public struct SpeakPracticeScreen: View {
     let showProgressCounter: Bool
     let showMicrophonePrompt: Bool
     let loopPrompts: Bool
+    let checkingStatusText: String
     let onWordsCompletedCount: ((Int) -> Void)?
     let onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))?
+    let onPromptSkipped: ((_ index: Int, _ displayPrompt: String) -> Void)?
 
     @State private var currentWordIndex = 0
     @State private var isListening = false
@@ -197,10 +560,12 @@ public struct SpeakPracticeScreen: View {
         showProgressCounter: Bool = true,
         showMicrophonePrompt: Bool = true,
         loopPrompts: Bool = false,
+        checkingStatusText: String = "Checking vowel stretch...",
         onBack: @escaping () -> Void,
         onFinish: @escaping () -> Void,
         onWordsCompletedCount: ((Int) -> Void)? = nil,
-        onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))? = nil
+        onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))? = nil,
+        onPromptSkipped: ((_ index: Int, _ displayPrompt: String) -> Void)? = nil
     ) {
         self.prompts = prompts
         self.smallHeaderPrompts = smallHeaderPrompts
@@ -211,10 +576,12 @@ public struct SpeakPracticeScreen: View {
         self.showProgressCounter = showProgressCounter
         self.showMicrophonePrompt = showMicrophonePrompt
         self.loopPrompts = loopPrompts
+        self.checkingStatusText = checkingStatusText
         self.onBack = onBack
         self.onFinish = onFinish
         self.onWordsCompletedCount = onWordsCompletedCount
         self.onPromptRecorded = onPromptRecorded
+        self.onPromptSkipped = onPromptSkipped
     }
 
     private var promptCount: Int {
@@ -272,7 +639,7 @@ public struct SpeakPracticeScreen: View {
                         ProgressView()
                             .scaleEffect(0.85)
                             .tint(.white)
-                        Text("Checking vowel stretch...")
+                        Text(checkingStatusText)
                             .font(.system(size: 13, weight: .medium, design: .rounded))
                             .foregroundStyle(.white.opacity(0.85))
                     }
@@ -291,6 +658,7 @@ public struct SpeakPracticeScreen: View {
 
                 if failedAttemptsForCurrentWord >= 4, !isCheckingAlignment {
                     Button {
+                        onPromptSkipped?(currentWordIndex, currentPrompt)
                         withAnimation(.easeInOut(duration: 0.2)) {
                             alignmentFeedback = nil
                             spokenProgress = 0.0

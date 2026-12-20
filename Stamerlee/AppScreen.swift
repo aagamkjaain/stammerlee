@@ -330,8 +330,8 @@ public final class AppState {
     public var fluencyLapWordCount: Int = 15
     public var hasCompletedFluencyLap: Bool = false
     public var hasCompletedFluencyLapIntro: Bool = false
-    public var fluencyLapPreviousWordCount: Int = 42
-    public var fluencyLapPersonalBest: Int = 56
+    public var fluencyLapPreviousWordCount: Int = 0
+    public var fluencyLapPersonalBest: Int = 0
     public var dailyPracticeMinutes: Int = 10
     public var currentStreakDays: Int = 0
     public var lastPracticeDateKey: String? = nil
@@ -349,6 +349,8 @@ public final class AppState {
     public var hasReceivedProlongedEasyScore: Bool = false
     public var prolongedEasyScore: Double? = nil
     public var prolongedSpeechScores: [String: Double] = [:]
+    public var lastExerciseScores: [String: Double] = [:]
+    public var exerciseScoreHistory: [String: [Double]] = [:]
     public var lastProlongedScore: Double? = nil
     public var lastProlongedFeedback: String? = nil
     public var hasSeenProlongedSpeechIntro: Bool = false
@@ -479,14 +481,17 @@ public final class AppState {
         prolongedEasyScore = nil
         prolongedSpeechScores.removeAll()
         hasCompletedFluencyLap = false
-        fluencyLapPreviousWordCount = 42
-        fluencyLapPersonalBest = 56
+        fluencyLapPreviousWordCount = 0
+        fluencyLapPersonalBest = 0
         reminderEnabled = false
         lastPracticeDateKey = nil
+        lastExerciseScores.removeAll()
+        exerciseScoreHistory.removeAll()
         UserDefaults.standard.removeObject(forKey: "stamerlee_streak_days")
         UserDefaults.standard.removeObject(forKey: "stamerlee_last_practice_day")
+        UserDefaults.standard.removeObject(forKey: Self.lastScoresKey)
+        UserDefaults.standard.removeObject(forKey: Self.scoreHistoryKey)
         walkthroughStep = 1
-        WalkthroughProgress.step = 1
         try? Tips.resetDatastore()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         navigate(to: .welcome, forward: false)
@@ -498,6 +503,8 @@ public final class AppState {
 
     private static let streakDaysKey = "stamerlee_streak_days"
     private static let lastPracticeDayKey = "stamerlee_last_practice_day"
+    private static let lastScoresKey = "stamerlee_last_exercise_scores"
+    private static let scoreHistoryKey = "stamerlee_exercise_score_history"
 
     private static func dayKey(for date: Date) -> String {
         let formatter = DateFormatter()
@@ -522,6 +529,34 @@ public final class AppState {
             currentStreakDays = 0
             UserDefaults.standard.set(0, forKey: Self.streakDaysKey)
         }
+
+        if let savedScores = UserDefaults.standard.dictionary(forKey: Self.lastScoresKey) as? [String: Double] {
+            lastExerciseScores = savedScores
+        }
+        if let savedHistory = UserDefaults.standard.dictionary(forKey: Self.scoreHistoryKey) as? [String: [Double]] {
+            exerciseScoreHistory = savedHistory
+        }
+    }
+
+    public func recordExerciseScore(_ type: ExerciseDetailType, score: Double) {
+        let clamped = (min(10.0, max(0.0, score)) * 10.0).rounded() / 10.0
+        lastExerciseScores[type.rawValue] = clamped
+        var history = exerciseScoreHistory[type.rawValue] ?? []
+        history.append(clamped)
+        if history.count > 20 {
+            history = Array(history.suffix(20))
+        }
+        exerciseScoreHistory[type.rawValue] = history
+        UserDefaults.standard.set(lastExerciseScores, forKey: Self.lastScoresKey)
+        UserDefaults.standard.set(exerciseScoreHistory, forKey: Self.scoreHistoryKey)
+    }
+
+    public func lastScore(for type: ExerciseDetailType) -> Double? {
+        lastExerciseScores[type.rawValue]
+    }
+
+    public func recentScores(for type: ExerciseDetailType) -> [Double] {
+        exerciseScoreHistory[type.rawValue] ?? []
     }
 
     public func recordPracticeActivity() {
@@ -574,13 +609,11 @@ public final class AppState {
     public func advanceWalkthrough(afterCompleting completedStep: Int) {
         if walkthroughStep == completedStep {
             walkthroughStep = completedStep + 1
-            WalkthroughProgress.step = walkthroughStep
         }
     }
 
     public func completeFluencyLap() {
         hasCompletedFluencyLap = true
-        DailyChallengeWalkthroughTip().invalidate(reason: .actionPerformed)
         advanceWalkthrough(afterCompleting: 2)
         recordPracticeActivity()
     }
@@ -593,7 +626,7 @@ public final class AppState {
             hasReceivedProlongedEasyScore = true
             prolongedEasyScore = score
         }
-        ExercisesWalkthroughTip().invalidate(reason: .actionPerformed)
+        recordExerciseScore(.prolongedSpeech, score: score)
         advanceWalkthrough(afterCompleting: 1)
         recordPracticeActivity()
     }
@@ -603,7 +636,6 @@ public final class AppState {
         hasCompletedPictureDescription = true
         hasAttemptedPictureDescription = true
         completedPictureDescriptionDifficulties.insert("Completed")
-        PictureDescriptionWalkthroughTip().invalidate(reason: .actionPerformed)
         advanceWalkthrough(afterCompleting: 3)
         recordPracticeActivity()
         prefetchedPictureDescription = nil
@@ -618,14 +650,21 @@ public final class AppState {
 
     public func completeBeatBuddy() {
         hasCompletedBeatBuddy = true
-        BeatBuddyWalkthroughTip().invalidate(reason: .actionPerformed)
         advanceWalkthrough(afterCompleting: 4)
+        recordPracticeActivity()
+    }
+
+    public func completeDialScene() {
+        hasAttemptedDialScene = true
+        hasCompletedDialScene = true
+        advanceWalkthrough(afterCompleting: 5)
         recordPracticeActivity()
     }
 
     @MainActor
     public func completeNarration() {
         completedNarrationDifficulties.insert("Completed")
+        advanceWalkthrough(afterCompleting: 6)
         recordPracticeActivity()
         prefetchedNarrationQuestion = nil
         narrationPrefetchTask?.cancel()
@@ -810,13 +849,29 @@ public final class AppState {
             prefetchedFluencyLapWords = nil
         }
 
+        let priorityWords = buildTopStutterAndSimilarWords(limit: 15)
+        let neededRandom = max(10, 30 - priorityWords.count)
+
         let task = Task<[String], Error> {
-            let words = try await ProlongedSpeechAPIService.fetchRandomWords(count: 30)
+            let randomWords = (try? await ProlongedSpeechAPIService.fetchRandomWords(count: neededRandom)) ?? []
+            var combined: [String] = []
+            var seen = Set<String>()
+            for word in priorityWords + randomWords {
+                let key = word.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    combined.append(word)
+                }
+            }
+            if combined.isEmpty {
+                combined = Self.fallbackBeatBuddyPool
+            }
+            let finalWords = Array(combined.prefix(30)).shuffled()
             await MainActor.run {
-                self.prefetchedFluencyLapWords = words
+                self.prefetchedFluencyLapWords = finalWords
                 self.fluencyLapPrefetchTask = nil
             }
-            return words
+            return finalWords
         }
         fluencyLapPrefetchTask = task
     }
@@ -882,10 +937,159 @@ public final class AppState {
         }
 
         if !detectedStutterWords.isEmpty {
-            beatBuddyPracticeWords = detectedStutterWords
-            beatBuddySelectedWords = Set(detectedStutterWords)
+            let prioritized = buildBeatBuddyWords()
+            beatBuddyPracticeWords = prioritized
+            beatBuddySelectedWords = Set(prioritized)
+            prefetchFluencyLapWords(force: true)
         }
         return newlyExtracted
+    }
+
+    @MainActor
+    public func recordDifficultWords(_ words: [String]) {
+        var seen = Set<String>(detectedStutterWords.map { $0.lowercased() })
+        var addedAny = false
+        for raw in words {
+            let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            guard !cleaned.isEmpty else { continue }
+            let formatted = cleaned.prefix(1).uppercased() + cleaned.dropFirst().lowercased()
+            let key = formatted.lowercased()
+            if !seen.contains(key) {
+                seen.insert(key)
+                detectedStutterWords.append(formatted)
+                addedAny = true
+            }
+        }
+        if addedAny {
+            let prioritized = buildBeatBuddyWords()
+            beatBuddyPracticeWords = prioritized
+            beatBuddySelectedWords = Set(prioritized)
+            prefetchFluencyLapWords(force: true)
+        }
+    }
+
+    /// Returns Beat Buddy words with detected stuttered/difficult words first,
+    /// filled to at least 10 words using same-initial-sound words (no upper cap).
+    public func buildBeatBuddyWords() -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+
+        for word in detectedStutterWords {
+            let key = word.lowercased()
+            if !seen.contains(key) {
+                seen.insert(key)
+                result.append(word)
+            }
+        }
+
+        if result.count < 10 {
+            let soundMatches = buildTopStutterAndSimilarWords(limit: 20, excludeStuttered: true)
+            for word in soundMatches {
+                guard result.count < 10 else { break }
+                let key = word.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    result.append(word)
+                }
+            }
+        }
+
+        if result.count < 10 {
+            for word in Self.fallbackBeatBuddyPool {
+                guard result.count < 10 else { break }
+                let key = word.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    result.append(word)
+                }
+            }
+        }
+
+        return result
+    }
+
+    /// Builds words prioritized by the initial sounds the user stuttered on most.
+    public func buildTopStutterAndSimilarWords(limit: Int, excludeStuttered: Bool = false) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+
+        if !excludeStuttered {
+            for word in detectedStutterWords {
+                let key = word.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    result.append(word)
+                }
+            }
+        } else {
+            seen = Set(detectedStutterWords.map { $0.lowercased() })
+        }
+
+        var soundCounts: [Character: Int] = [:]
+        for word in detectedStutterWords {
+            if let first = word.lowercased().first(where: { $0.isLetter }) {
+                soundCounts[first, default: 0] += 1
+            }
+        }
+
+        let rankedSounds = soundCounts.sorted { $0.value > $1.value }.map(\.key)
+        for sound in rankedSounds {
+            let candidates = Self.similarSoundWordBank[sound] ?? []
+            for candidate in candidates {
+                guard result.count < limit else { return result }
+                let key = candidate.lowercased()
+                if !seen.contains(key) {
+                    seen.insert(key)
+                    result.append(candidate)
+                }
+            }
+        }
+
+        return Array(result.prefix(limit))
+    }
+
+    private static let fallbackBeatBuddyPool: [String] = [
+        "Water", "University", "Breaking", "Computer", "Morning",
+        "Coffee", "Please", "Breathe", "Gentle", "Together",
+        "Pacing", "Speech", "Natural", "Freedom", "Balance",
+        "Progress", "Connection", "Confidence", "Story", "Clarity"
+    ]
+
+    private static let similarSoundWordBank: [Character: [String]] = [
+        "a": ["Always", "Amazing", "Answer", "Apple", "Arrival", "Articulate", "Attention", "Awkward"],
+        "b": ["Balance", "Beginning", "Belief", "Better", "Breathe", "Bridge", "Bright", "Building"],
+        "c": ["Calmly", "Candle", "Careful", "Center", "Clarity", "Coffee", "Computer", "Courage"],
+        "d": ["Daily", "Dancing", "Decision", "Deliver", "Detail", "Diamond", "Digital", "Distance"],
+        "e": ["Earlier", "Easy", "Effort", "Element", "Emotion", "Energy", "Evening", "Example"],
+        "f": ["Family", "Feeling", "Focus", "Follow", "Forward", "Freedom", "Friendly", "Future"],
+        "g": ["Garden", "Gather", "Gentle", "Genuine", "Giving", "Golden", "Grateful", "Growth"],
+        "h": ["Habit", "Happy", "Harbor", "Harmony", "Healthy", "Helpful", "History", "Horizon"],
+        "i": ["Idea", "Imagine", "Impact", "Improve", "Include", "Insight", "Inspire", "Interest"],
+        "j": ["Jacket", "January", "Jasmine", "Journey", "Joyful", "Justice", "Jumble", "Junior"],
+        "k": ["Keep", "Keynote", "Kindness", "Kitchen", "Kite", "Knowledge", "Keeper", "Kernel"],
+        "l": ["Language", "Lantern", "Laptop", "Laughter", "Learning", "Level", "Listen", "Living"],
+        "m": ["Manage", "Market", "Master", "Meaning", "Memory", "Message", "Moment", "Morning"],
+        "n": ["Natural", "Nature", "Navigate", "Nearby", "Network", "Neutral", "Normal", "Notice"],
+        "o": ["Object", "Observe", "Ocean", "Office", "Openly", "Opinion", "Optimal", "Orange"],
+        "p": ["Pacing", "Paper", "Partner", "Patience", "Pattern", "Peaceful", "People", "Practice"],
+        "q": ["Quality", "Quarter", "Question", "Quickly", "Quiet", "Quietly", "Quota", "Quiver"],
+        "r": ["Rainbow", "Reading", "Ready", "Reason", "Relaxed", "Remember", "Rhythm", "River"],
+        "s": ["Sample", "Silence", "Silver", "Simple", "Smooth", "Speaking", "Steady", "Story"],
+        "t": ["Table", "Target", "Teacher", "Today", "Together", "Tomorrow", "Topic", "Travel"],
+        "u": ["Umbrella", "Understand", "Uniform", "Unique", "United", "University", "Update", "Useful"],
+        "v": ["Valley", "Value", "Variety", "Venture", "Vibrant", "Victory", "Village", "Voice"],
+        "w": ["Walking", "Water", "Weather", "Welcome", "Window", "Winner", "Winter", "Wonder"],
+        "x": ["Xenon", "Xerox", "Xylophone", "Xray", "Extra", "Exact", "Example", "Explore"],
+        "y": ["Yellow", "Yesterday", "Yield", "Younger", "Yourself", "Youthful", "Yonder", "Yearly"],
+        "z": ["Zebra", "Zero", "Zenith", "Zigzag", "Zipper", "Zodiac", "Zombie", "Zone"]
+    ]
+
+    /// Computes a 0.0–10.0 fluency ("smooth") score from stuttered words / total words spoken.
+    public static func smoothScore(stutteredWordCount: Int, totalWordsSpoken: Int) -> Double {
+        guard totalWordsSpoken > 0 else { return 0.0 }
+        let ratio = Double(stutteredWordCount) / Double(totalWordsSpoken)
+        let raw = (1.0 - min(1.0, max(0.0, ratio))) * 10.0
+        return (raw * 10.0).rounded() / 10.0
     }
 }
 
@@ -1109,6 +1313,31 @@ public final class StutterDetectorClient: @unchecked Sendable {
         return try JSONDecoder().decode(ProlongedAlignmentResult.self, from: data)
     }
 
+    public func synthesizeSpeech(text: String, voice: String = "af_heart", speed: Double = 1.0) async throws -> Data {
+        let endpoint = baseURL.appendingPathComponent("tts")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 15
+
+        let payload: [String: Any] = [
+            "text": text,
+            "voice": voice,
+            "speed": speed
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw StutterDetectorError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode), !data.isEmpty else {
+            let msg = String(data: data, encoding: .utf8) ?? "TTS synthesis error"
+            throw StutterDetectorError.serverError(statusCode: http.statusCode, message: msg)
+        }
+        return data
+    }
+
     private static func mimeType(for ext: String) -> String {
         switch ext.lowercased() {
         case "wav": return "audio/wav"
@@ -1182,6 +1411,40 @@ public final class SpeechAudioRecorder {
     }
 }
 
+// MARK: - Shared UI & Analysis Sound Effects
+@MainActor
+public final class AppSoundEffectPlayer {
+    public static let shared = AppSoundEffectPlayer()
+    private var players: [String: AVAudioPlayer] = [:]
+
+    private init() {}
+
+    public func play(_ resourceName: String, withExtension ext: String = "mp3") {
+        let key = "\(resourceName).\(ext)"
+        if let cached = players[key] {
+            cached.currentTime = 0
+            cached.play()
+            return
+        }
+
+        let url = Bundle.main.url(forResource: resourceName, withExtension: ext)
+            ?? Bundle.main.url(forResource: resourceName, withExtension: ext, subdirectory: "Stamerlee")
+        guard let soundURL = url else { return }
+
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playAndRecord {
+            try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+            try? session.setActive(true)
+        }
+
+        if let player = try? AVAudioPlayer(contentsOf: soundURL) {
+            player.prepareToPlay()
+            players[key] = player
+            player.play()
+        }
+    }
+}
+
 // MARK: - TipKit Walkthrough (Prolonged Speech -> Daily Challenge -> Picture Description -> Beat Buddy)
 public enum TipKitBootstrap {
     private static var isConfigured = false
@@ -1197,17 +1460,11 @@ public enum TipKitBootstrap {
             .displayFrequency(.immediate),
             .datastoreLocation(.applicationDefault)
         ])
-        WalkthroughProgress.step = 1
     }
 }
 
-public enum WalkthroughProgress {
-    @Parameter
-    public static var step: Int = 1
-}
-
 public struct ExercisesWalkthroughTip: Tip {
-    public var id: String { "v5.prolonged" }
+    public var id: String { "v6.prolonged" }
     public init() {}
 
     public var title: Text {
@@ -1217,14 +1474,10 @@ public struct ExercisesWalkthroughTip: Tip {
     public var message: Text? {
         Text("Practice easing slowly into each word to unlock the next exercises.")
     }
-
-    public var rules: [Rule] {
-        #Rule(WalkthroughProgress.$step) { $0 == 1 }
-    }
 }
 
 public struct DailyChallengeWalkthroughTip: Tip {
-    public var id: String { "v5.dailyChallenge" }
+    public var id: String { "v6.dailyChallenge" }
     public init() {}
 
     public var title: Text {
@@ -1234,14 +1487,10 @@ public struct DailyChallengeWalkthroughTip: Tip {
     public var message: Text? {
         Text("Great job on Prolonged Speech! Take a 60-second Fluency Lap to build your streak.")
     }
-
-    public var rules: [Rule] {
-        #Rule(WalkthroughProgress.$step) { $0 == 2 }
-    }
 }
 
 public struct PictureDescriptionWalkthroughTip: Tip {
-    public var id: String { "v5.pictureDescription" }
+    public var id: String { "v6.pictureDescription" }
     public init() {}
 
     public var title: Text {
@@ -1251,14 +1500,10 @@ public struct PictureDescriptionWalkthroughTip: Tip {
     public var message: Text? {
         Text("Next, describe real scenes and answer follow-up questions while we detect any stuttered words.")
     }
-
-    public var rules: [Rule] {
-        #Rule(WalkthroughProgress.$step) { $0 == 3 }
-    }
 }
 
 public struct BeatBuddyWalkthroughTip: Tip {
-    public var id: String { "v5.beatBuddy" }
+    public var id: String { "v6.beatBuddy" }
     public init() {}
 
     public var title: Text {
@@ -1268,9 +1513,31 @@ public struct BeatBuddyWalkthroughTip: Tip {
     public var message: Text? {
         Text("Revisit the words you stuttered on to a steady metronome beat.")
     }
+}
 
-    public var rules: [Rule] {
-        #Rule(WalkthroughProgress.$step) { $0 == 4 }
+public struct DialSceneWalkthroughTip: Tip {
+    public var id: String { "v6.dialScene" }
+    public init() {}
+
+    public var title: Text {
+        Text("5. Try Dial Scene")
+    }
+
+    public var message: Text? {
+        Text("Practice real-life phone call scenarios with an interactive partner.")
+    }
+}
+
+public struct NarrationWalkthroughTip: Tip {
+    public var id: String { "v6.narration" }
+    public init() {}
+
+    public var title: Text {
+        Text("6. Mirror Narration")
+    }
+
+    public var message: Text? {
+        Text("Finish your walkthrough by speaking freely on a topic in front of the mirror.")
     }
 }
 

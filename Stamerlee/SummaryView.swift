@@ -168,22 +168,22 @@ public struct SummaryView: View {
             ExerciseHighScoreItem(
                 type: .prolongedSpeech,
                 displayTitle: "Prolonged\nSpeech",
-                score: state.prolongedEasyScore ?? 7.9
+                score: state.lastScore(for: .prolongedSpeech) ?? state.prolongedEasyScore ?? 0.0
             ),
             ExerciseHighScoreItem(
                 type: .pictureDescription,
                 displayTitle: "Picture\nDescription",
-                score: 8.8
+                score: state.lastScore(for: .pictureDescription) ?? 0.0
             ),
             ExerciseHighScoreItem(
                 type: .dialScene,
                 displayTitle: "Dial\nScene",
-                score: 6.3
+                score: state.lastScore(for: .dialScene) ?? 0.0
             ),
             ExerciseHighScoreItem(
                 type: .narration,
                 displayTitle: "Narration",
-                score: 7.2
+                score: state.lastScore(for: .narration) ?? 0.0
             )
         ]
     }
@@ -229,9 +229,12 @@ public struct SummaryView: View {
     }
 
     private func isExercisePerformed(_ type: ExerciseDetailType) -> Bool {
+        if state.lastScore(for: type) != nil {
+            return true
+        }
         switch type {
         case .prolongedSpeech:
-            return true
+            return !state.completedProlongedDifficulties.isEmpty || state.hasAttemptedProlongedEasy
         case .pictureDescription:
             return state.hasCompletedPictureDescription || !state.completedPictureDescriptionDifficulties.isEmpty || state.hasAttemptedPictureDescription
         case .dialScene:

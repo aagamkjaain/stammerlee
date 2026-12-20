@@ -29,5 +29,8 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.29.0
 python-multipart>=0.0.9
 
+# TTS (Dial Scene voice)
+kokoro-onnx>=0.4.0
+
 # Testing
 pytest>=8.0.0

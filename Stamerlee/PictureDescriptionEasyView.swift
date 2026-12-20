@@ -240,6 +240,7 @@ public struct PictureDescriptionEasyView: View {
             isAnalyzingSpeech = true
             var allSessionWords: [String] = []
             var seenWords = Set<String>()
+            var totalWordsSpoken = 0
             var totalEvents = 0
             var anySucceeded = false
 
@@ -247,6 +248,7 @@ public struct PictureDescriptionEasyView: View {
                 if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: url) {
                     anySucceeded = true
                     totalEvents += result.summary.stutterEvents
+                    totalWordsSpoken += result.transcript.count
                     let newWords = state.recordDetectedStutterWords(from: result)
                     for word in newWords {
                         let key = word.lowercased()
@@ -262,19 +264,30 @@ public struct PictureDescriptionEasyView: View {
 
             if anySucceeded {
                 detectedWordsInSession = allSessionWords
-                let calculated = max(4.0, min(9.8, 9.6 - Double(totalEvents) * 0.4))
-                computedScoreText = String(format: "%.1f", calculated)
-                if !allSessionWords.isEmpty {
-                    speechAnalysisSubtitle = "Stuttered words detected (added to BeatBuddy):"
+                let smooth = AppState.smoothScore(
+                    stutteredWordCount: allSessionWords.count,
+                    totalWordsSpoken: totalWordsSpoken
+                )
+                computedScoreText = String(format: "%.1f", smooth)
+                if totalWordsSpoken == 0 {
+                    speechAnalysisSubtitle = "No speech detected during this session."
+                } else if !allSessionWords.isEmpty {
+                    speechAnalysisSubtitle = "Stuttered words (\(allSessionWords.count)/\(max(totalWordsSpoken, allSessionWords.count)) words) added to BeatBuddy:"
                 } else {
                     speechAnalysisSubtitle = "No stutters detected (\(totalEvents) events). Great fluency!"
                 }
             } else {
-                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to sync words to BeatBuddy.)"
+                computedScoreText = "0.0"
+                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to analyze fluency.)"
             }
             isAnalyzingSpeech = false
+        } else {
+            computedScoreText = "0.0"
+            speechAnalysisSubtitle = "No speech detected during this session."
         }
 
+        let finalScore = Double(computedScoreText ?? "0.0") ?? 0.0
+        state.recordExerciseScore(.pictureDescription, score: finalScore)
         completeCurrentDifficulty()
         withAnimation(.easeInOut(duration: 0.25)) {
             isAnalysisVisible = true
