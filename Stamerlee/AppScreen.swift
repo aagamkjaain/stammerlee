@@ -5,6 +5,9 @@ import Observation
 import UserNotifications
 import AVFoundation
 import TipKit
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 // MARK: - Navigation Screens
 public enum AppScreen: Hashable, CaseIterable {
@@ -182,6 +185,7 @@ public final class AppState {
     public var beatBuddySelectedWords: Set<String> = ["Water", "University"]
     public var beatBuddyPracticeWords: [String] = []
     public var detectedStutterWords: [String] = []
+    public var generatedPracticeSentences: [String: String] = [:]
     public var beatBuddySoundCategory: String = "Randomized"
     public var beatBuddyBPM: Int = 120
     public var beatBuddySoundEnabled: Bool = true
@@ -633,6 +637,16 @@ public final class AppState {
         return words
     }
 
+    private static let functionWordsNeedingSentence: Set<String> = [
+        "i", "me", "my", "mine", "we", "us", "our", "ours",
+        "you", "your", "yours", "he", "him", "his", "she", "her", "hers",
+        "they", "them", "their", "theirs", "it", "its",
+        "is", "am", "are", "was", "were", "be", "been", "being",
+        "have", "has", "had", "do", "does", "did",
+        "will", "would", "can", "could", "shall", "should", "may", "might", "must",
+        "the", "a", "an", "and", "or", "but", "so", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "that", "this"
+    ]
+
     @MainActor
     @discardableResult
     public func recordDetectedStutterWords(from result: StutterAnalysisResult) -> [String] {
@@ -663,9 +677,9 @@ public final class AppState {
             for raw in rawCandidates {
                 let cleaned = raw
                     .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+                let key = cleaned.lowercased()
                 guard !cleaned.isEmpty else { continue }
                 let formatted = cleaned.prefix(1).uppercased() + cleaned.dropFirst().lowercased()
-                let key = formatted.lowercased()
                 if !seen.contains(key) {
                     seen.insert(key)
                     detectedStutterWords.append(formatted)
@@ -679,8 +693,62 @@ public final class AppState {
             beatBuddyPracticeWords = prioritized
             beatBuddySelectedWords = Set(prioritized)
             prefetchFluencyLapWords(force: true)
+            let wordsSnapshot = detectedStutterWords
+            Task { @MainActor [weak self] in
+                await self?.generateShortSentencesIfNeeded(for: wordsSnapshot)
+            }
         }
         return newlyExtracted
+    }
+
+    @MainActor
+    public func generateShortSentencesIfNeeded(for words: [String]) async {
+        let targets = words.filter { word in
+            let key = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return Self.functionWordsNeedingSentence.contains(key) && generatedPracticeSentences[key] == nil
+        }
+        guard !targets.isEmpty else { return }
+
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            guard SystemLanguageModel.default.isAvailable else { return }
+            let session = LanguageModelSession(
+                instructions: """
+                You create ultra-short speech-therapy practice sentences for small function words (pronouns, helping verbs, articles).
+                Rules:
+                - Output ONLY ONE grammatically natural, complete 3 to 4 word sentence ending with a period.
+                - Use proper articles and natural English grammar (e.g., "He is a boy." NOT "He is boy.").
+                - Include the given word naturally.
+                - No quotes, no explanations, no extra text.
+                """
+            )
+
+            var updated = false
+            for word in targets {
+                let key = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard generatedPracticeSentences[key] == nil else { continue }
+                let prompt = "Write one natural 3 to 4 word practice sentence using the word \"\(word)\"."
+                if let response = try? await session.respond(
+                    to: prompt,
+                    options: GenerationOptions(temperature: 0.4, maximumResponseTokens: 20)
+                ) {
+                    let sentence = response.content
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'"))
+                    if !sentence.isEmpty, sentence.contains(" ") {
+                        generatedPracticeSentences[key] = sentence
+                        updated = true
+                    }
+                }
+            }
+
+            if updated {
+                let prioritized = buildBeatBuddyWords()
+                beatBuddyPracticeWords = prioritized
+                beatBuddySelectedWords = Set(prioritized)
+            }
+        }
+        #endif
     }
 
     @MainActor
@@ -716,7 +784,12 @@ public final class AppState {
             let key = word.lowercased()
             if !seen.contains(key) {
                 seen.insert(key)
-                result.append(word)
+                if Self.functionWordsNeedingSentence.contains(key),
+                   let sentence = generatedPracticeSentences[key] {
+                    result.append(sentence)
+                } else {
+                    result.append(word)
+                }
             }
         }
 

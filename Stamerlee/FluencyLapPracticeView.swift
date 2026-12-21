@@ -455,13 +455,19 @@ private final class ContinuousWordDetector {
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var speechRecognizer: SFSpeechRecognizer?
+    private var vadFlushTask: Task<Void, Never>?
     private var isRunning = false
+    private var hasDetectedSpeech = false
+    private var lastSpeechTime: Date = .distantPast
     private var onTranscript: ((String) -> Void)?
     private var onRestart: (() -> Void)?
 
     func start(onTranscript: @escaping (String) -> Void, onRestart: @escaping () -> Void) async throws {
+        stop()
         self.onTranscript = onTranscript
         self.onRestart = onRestart
+        self.hasDetectedSpeech = false
+        self.lastSpeechTime = .distantPast
 
         let micGranted = await AVAudioApplication.requestRecordPermission()
         guard micGranted else {
@@ -498,14 +504,48 @@ private final class ContinuousWordDetector {
         self.audioEngine = engine
         self.isRunning = true
 
-        beginRecognitionTask()
-
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            self?.recognitionRequest?.append(buffer)
+            guard let self else { return }
+            self.recognitionRequest?.append(buffer)
+            if let channelData = buffer.floatChannelData?[0] {
+                let frameLength = Int(buffer.frameLength)
+                if frameLength > 0 {
+                    var sum: Float = 0
+                    for i in 0..<frameLength {
+                        let s = channelData[i]
+                        sum += s * s
+                    }
+                    let rms = sqrt(sum / Float(frameLength))
+                    let db = 20 * log10(max(rms, 1e-6))
+                    if db > -45.0 {
+                        Task { @MainActor [weak self] in
+                            self?.hasDetectedSpeech = true
+                            self?.lastSpeechTime = Date()
+                        }
+                    }
+                }
+            }
         }
 
         engine.prepare()
         try engine.start()
+        beginRecognitionTask()
+        startVADFlushMonitor()
+    }
+
+    private func startVADFlushMonitor() {
+        vadFlushTask?.cancel()
+        vadFlushTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled, self.isRunning {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, self.isRunning else { break }
+                if self.hasDetectedSpeech,
+                   Date().timeIntervalSince(self.lastSpeechTime) >= 0.7 {
+                    self.hasDetectedSpeech = false
+                    self.recognitionRequest?.endAudio()
+                }
+            }
+        }
     }
 
     private func beginRecognitionTask() {
@@ -532,7 +572,6 @@ private final class ContinuousWordDetector {
                 Task { @MainActor in
                     if self.isRunning {
                         self.onRestart?()
-                        self.beginRecognitionTask()
                     }
                 }
             }
@@ -541,6 +580,8 @@ private final class ContinuousWordDetector {
 
     func stop() {
         isRunning = false
+        vadFlushTask?.cancel()
+        vadFlushTask = nil
         if let engine = audioEngine {
             if engine.isRunning {
                 engine.stop()

@@ -520,7 +520,7 @@ public struct NarrationIntroView: View {
                 _ = try await audioRecorder.startRecording()
                 var hasDetectedSpeech = false
                 var silentTicks = 0
-                let maxTicks = 60
+                let maxTicks = 300 // wait up to 30s for the user to speak
 
                 for _ in 0..<maxTicks {
                     try? await Task.sleep(for: .milliseconds(100))

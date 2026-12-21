@@ -506,7 +506,13 @@ public struct ExerciseAnalysisSkeletonView: View {
         self.highScoreText = highScoreText
         self.subtitle = subtitle
         self.affirmation = affirmation
-        self.wordsList = wordsList
+        var seenWords = Set<String>()
+        self.wordsList = wordsList.filter { word in
+            let key = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !key.isEmpty, !seenWords.contains(key) else { return false }
+            seenWords.insert(key)
+            return true
+        }
         self._selectedWords = selectedWords
         self.onDone = onDone
     }

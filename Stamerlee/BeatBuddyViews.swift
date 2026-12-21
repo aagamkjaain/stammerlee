@@ -457,6 +457,9 @@ public struct BeatBuddyPracticeView: View {
             activeSyllableIndex = 0
             startMetronome()
         }
+        .task {
+            await state.generateShortSentencesIfNeeded(for: state.detectedStutterWords)
+        }
         .onDisappear {
             stopAll()
         }
@@ -547,7 +550,7 @@ public struct BeatBuddyPracticeView: View {
                         .animation(.spring(response: 0.18, dampingFraction: 0.5), value: isBeating)
 
                         if index < syllables.count - 1 {
-                            Text("-")
+                            Text(currentWord.contains(" ") ? " " : "-")
                                 .font(.system(size: 32, weight: .bold, design: .rounded))
                                 .foregroundStyle(Color.white.opacity(0.30))
                                 .padding(.horizontal, 2)
@@ -789,6 +792,12 @@ public enum SyllableHelper {
 
     public static func split(_ word: String) -> [String] {
         let clean = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.contains(" ") {
+            let parts = clean.split(whereSeparator: \.isWhitespace).map(String.init)
+            if !parts.isEmpty {
+                return parts
+            }
+        }
         let key = clean.lowercased()
         if let entry = dictionary[key] {
             if let firstChar = clean.first, firstChar.isUppercase {
@@ -1176,7 +1185,7 @@ public struct BeatBuddyIntroView: View {
                         .animation(.spring(response: 0.18, dampingFraction: 0.5), value: isBeating)
 
                         if index < syllables.count - 1 {
-                            Text("-")
+                            Text(currentWord.contains(" ") ? " " : "-")
                                 .font(.system(size: 32, weight: .bold, design: .rounded))
                                 .foregroundStyle(Color.white.opacity(0.30))
                                 .padding(.horizontal, 2)
