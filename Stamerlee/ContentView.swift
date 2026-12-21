@@ -74,17 +74,14 @@ public struct ContentView: View {
                 case .exploreActivities:
                     ExploreActivitiesView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
-                case .homeDashboard:
+                case .homeDashboard, .profile:
                     HomeDashboardView(state: appState)
+                        .zIndex(1)
                         .transition(
                             appState.isProfileTransition
                                 ? .identity
                                 : slideTransition(for: appState.navigationDirection)
                         )
-                case .profile:
-                    HomeDashboardView(state: appState)
-                        .zIndex(1)
-                        .transition(.identity)
                 case .fluencyLapIntro:
                     FluencyLapIntroView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
@@ -145,11 +142,14 @@ public struct ContentView: View {
                 value: appState.currentScreen
             )
 
-            if appState.currentScreen == .profile {
-                ProfileView(state: appState)
-                    .zIndex(2)
-                    .transition(.opacity)
+            Group {
+                if appState.currentScreen == .profile {
+                    ProfileView(state: appState)
+                        .transition(.opacity)
+                }
             }
+            .zIndex(2)
+            .animation(.easeInOut(duration: 0.28), value: appState.currentScreen)
 
             if avatarHeroVisible, avatarHeroFrame != .zero {
                 GeometryReader { proxy in
@@ -227,7 +227,11 @@ public struct ContentView: View {
             let sourceFrame = sourceSlot == .home ? homeAvatarFrame : profileAvatarFrame
             let destinationSlot: ProfileAvatarSlot = newScreen == .profile ? .profile : .home
 
-            guard sourceFrame != .zero else { return }
+            guard sourceFrame != .zero else {
+                avatarHeroVisible = false
+                appState.isHeroAvatarTransitionActive = false
+                return
+            }
 
             avatarHeroFrame = sourceFrame
             avatarHeroVisible = true

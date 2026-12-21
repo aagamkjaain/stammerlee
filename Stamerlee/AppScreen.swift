@@ -173,6 +173,15 @@ public final class AppState {
         isDialSceneCompleted
     }
 
+    public var hasCompletedAllExercises: Bool {
+        isProlongedSpeechCompleted
+            && hasCompletedFluencyLap
+            && isPictureDescriptionCompleted
+            && hasCompletedBeatBuddy
+            && isDialSceneCompleted
+            && !completedNarrationDifficulties.isEmpty
+    }
+
     public var beatBuddySelectedWords: Set<String> = ["Water", "University"]
     public var beatBuddyPracticeWords: [String] = []
     public var detectedStutterWords: [String] = []
@@ -362,7 +371,7 @@ public final class AppState {
         completedNarrationDifficulties = Set(saved.completedNarrationDifficulties)
         detectedStutterWords = saved.detectedStutterWords
         generatedPracticeSentences = saved.generatedPracticeSentences
-        walkthroughStep = saved.walkthroughStep
+        walkthroughStep = hasCompletedAllExercises ? 7 : saved.walkthroughStep
         if !detectedStutterWords.isEmpty {
             let prioritized = buildBeatBuddyWords()
             beatBuddyPracticeWords = prioritized
@@ -520,6 +529,13 @@ public final class AppState {
     }
 
     public func advanceWalkthrough(afterCompleting completedStep: Int) {
+        if hasCompletedAllExercises {
+            if walkthroughStep != 7 {
+                walkthroughStep = 7
+                saveProgressState()
+            }
+            return
+        }
         if walkthroughStep == completedStep {
             walkthroughStep = completedStep + 1
             saveProgressState()
