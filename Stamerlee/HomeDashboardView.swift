@@ -12,12 +12,20 @@ public struct HomeDashboardView: View {
     @State private var lockedAlertTitle: String = "Exercise Locked"
     @State private var lockedAlertMessage: String = ""
     @State private var cardsAppeared: Bool = true
+    @State private var scrollOverscroll: CGFloat = 0
     private let exercisesTip = ExercisesWalkthroughTip()
     private let dailyChallengeTip = DailyChallengeWalkthroughTip()
     private let pictureDescriptionTip = PictureDescriptionWalkthroughTip()
     private let beatBuddyTip = BeatBuddyWalkthroughTip()
     private let dialSceneTip = DialSceneWalkthroughTip()
     private let narrationTip = NarrationWalkthroughTip()
+
+    private var activeWalkthroughStep: Int? {
+        guard !state.hasCompletedAllExercises, state.walkthroughStep >= 1, state.walkthroughStep <= 6 else {
+            return nil
+        }
+        return state.walkthroughStep
+    }
     
     public init(state: AppState) {
         self.state = state
@@ -31,8 +39,10 @@ public struct HomeDashboardView: View {
                 .ignoresSafeArea()
             
             VStack(alignment: .leading, spacing: 0) {
-                // Top Header Banner
+                // Top Header Banner (stretches elastically on overscroll)
                 headerImageView
+                    .scaleEffect(1.0 + max(0, scrollOverscroll) / 220.0, anchor: .top)
+                    .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.82), value: scrollOverscroll)
 
                 // Header Bar
                 HStack {
@@ -60,20 +70,30 @@ public struct HomeDashboardView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, -48)
                 .padding(.bottom, 10)
+                .offset(y: max(0, scrollOverscroll) * 0.28)
+                .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.82), value: scrollOverscroll)
 
                 // Scrollable Body Content
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
+                            Color.clear
+                                .frame(height: 0)
+                                .onGeometryChange(for: CGFloat.self) { proxy in
+                                    proxy.frame(in: .named("homeScroll")).minY
+                                } action: { minY in
+                                    scrollOverscroll = max(0, minY)
+                                }
+
                             // Fluency Lap Card
                             fluencyLapCard
                                 .id("dailyChallengeSection")
                                 .overlay(alignment: .bottom) {
-                                    if state.walkthroughStep == 2 {
+                                    if activeWalkthroughStep == 2 {
                                         FloatingBelowTipView(tip: dailyChallengeTip)
                                     }
                                 }
-                                .zIndex(state.walkthroughStep == 2 ? 60 : 10)
+                                .zIndex(activeWalkthroughStep == 2 ? 60 : 10)
                                 .offset(y: cardsAppeared ? 0 : 36)
                                 .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                                 .opacity(cardsAppeared ? 1 : 0)
@@ -103,11 +123,11 @@ public struct HomeDashboardView: View {
                                     )
                                 }
                                 .overlay(alignment: .top) {
-                                    if state.walkthroughStep == 1 {
+                                    if activeWalkthroughStep == 1 {
                                         FloatingAboveTipView(tip: exercisesTip)
                                     }
                                 }
-                                .zIndex(state.walkthroughStep == 1 ? 50 : 1)
+                                .zIndex(activeWalkthroughStep == 1 ? 50 : 1)
 
                                 // 2. Picture Description (Level 2 - Unlocks after Prolonged Speech)
                                 exerciseRow(
@@ -125,11 +145,11 @@ public struct HomeDashboardView: View {
                                 }
                                 .id("pictureDescSection")
                                 .overlay(alignment: .top) {
-                                    if state.walkthroughStep == 3 {
+                                    if activeWalkthroughStep == 3 {
                                         FloatingAboveTipView(tip: pictureDescriptionTip)
                                     }
                                 }
-                                .zIndex(state.walkthroughStep == 3 ? 50 : 2)
+                                .zIndex(activeWalkthroughStep == 3 ? 50 : 2)
                                 
                                 // 3. Dial Scene (Level 4 - Unlocks after Beat Buddy)
                                 exerciseRow(
@@ -147,11 +167,11 @@ public struct HomeDashboardView: View {
                                 }
                                 .id("dialSceneSection")
                                 .overlay(alignment: .top) {
-                                    if state.walkthroughStep == 5 {
+                                    if activeWalkthroughStep == 5 {
                                         FloatingAboveTipView(tip: dialSceneTip)
                                     }
                                 }
-                                .zIndex(state.walkthroughStep == 5 ? 50 : 3)
+                                .zIndex(activeWalkthroughStep == 5 ? 50 : 3)
                                 
                                 // 4. Narration (Level 5 - Unlocks after Dial Scene)
                                 exerciseRow(
@@ -169,13 +189,13 @@ public struct HomeDashboardView: View {
                                 }
                                 .id("narrationSection")
                                 .overlay(alignment: .top) {
-                                    if state.walkthroughStep == 6 {
+                                    if activeWalkthroughStep == 6 {
                                         FloatingAboveTipView(tip: narrationTip)
                                     }
                                 }
-                                .zIndex(state.walkthroughStep == 6 ? 50 : 4)
+                                .zIndex(activeWalkthroughStep == 6 ? 50 : 4)
                             }
-                            .zIndex([1, 3, 5, 6].contains(state.walkthroughStep) ? 60 : 20)
+                            .zIndex([1, 3, 5, 6].contains(activeWalkthroughStep ?? 0) ? 60 : 20)
                             .offset(y: cardsAppeared ? 0 : 40)
                             .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                             .opacity(cardsAppeared ? 1 : 0)
@@ -206,13 +226,13 @@ public struct HomeDashboardView: View {
                                 }
                                 .id("beatBuddySection")
                                 .overlay(alignment: .top) {
-                                    if state.walkthroughStep == 4 {
+                                    if activeWalkthroughStep == 4 {
                                         FloatingAboveTipView(tip: beatBuddyTip)
                                     }
                                 }
                                 .zIndex(50)
                             }
-                            .zIndex(state.walkthroughStep == 4 ? 60 : 30)
+                            .zIndex(activeWalkthroughStep == 4 ? 60 : 30)
                         .offset(y: cardsAppeared ? 0 : 44)
                         .scaleEffect(cardsAppeared ? 1.0 : 0.94)
                         .opacity(cardsAppeared ? 1 : 0)
@@ -227,11 +247,12 @@ public struct HomeDashboardView: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
+                .coordinateSpace(name: "homeScroll")
                 .zIndex(20)
                 .onAppear {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         withAnimation(.easeInOut(duration: 0.35)) {
-                            switch state.walkthroughStep {
+                            switch activeWalkthroughStep {
                             case 2:
                                 scrollProxy.scrollTo("dailyChallengeSection", anchor: .top)
                             case 4:

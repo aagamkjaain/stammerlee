@@ -22,6 +22,7 @@ public struct NarrationPracticeView: View {
 
     public init(state: AppState) {
         self.state = state
+        _generatedQuestion = State(initialValue: state.prefetchedNarrationQuestion)
     }
 
     private var difficulty: String { state.selectedNarrationDifficulty }
@@ -70,7 +71,7 @@ public struct NarrationPracticeView: View {
 
             promptCard
                 .padding(.horizontal, 24)
-                .padding(.top, 10)
+                .padding(.top, 18)
 
             PulsingMicrophoneButton(isListening: $isListening) {
                 toggleRecording()
@@ -108,28 +109,22 @@ public struct NarrationPracticeView: View {
             if isGeneratingQuestion {
                 HStack(spacing: 10) {
                     ProgressView()
-                        .tint(.black)
+                        .tint(.white)
                     Text("Generating a 2–3 min question...")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.black)
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             } else if let question = generatedQuestion {
                 Text(question)
-                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.black)
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.vertical, 6)
             } else if let generationError {
                 VStack(spacing: 8) {
                     Text(generationError)
@@ -170,22 +165,11 @@ public struct NarrationPracticeView: View {
         isGeneratingQuestion = false
     }
 
-    private var scoreText: String {
-        switch difficulty {
-        case "Hard":
-            return "8.1"
-        case "Medium":
-            return "8.7"
-        default:
-            return "9.3"
-        }
-    }
-
     private var analysisView: some View {
         ExerciseAnalysisSkeletonView(
-            scoreText: computedScoreText ?? scoreText,
+            scoreText: computedScoreText ?? "0.0",
             maxScoreText: "/ 10",
-            subtitle: speechAnalysisSubtitle ?? "Great job completing your narration session!",
+            subtitle: speechAnalysisSubtitle ?? "Unable to calculate score.",
             wordsList: detectedWordsInSession,
             selectedWords: $state.beatBuddySelectedWords,
             onDone: {
@@ -243,7 +227,7 @@ public struct NarrationPracticeView: View {
                 }
             } catch {
                 computedScoreText = "0.0"
-                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to analyze fluency.)"
+                speechAnalysisSubtitle = "Unable to calculate score. Start the stutter API server to analyze fluency."
             }
             try? FileManager.default.removeItem(at: url)
             recordedAudioURL = nil

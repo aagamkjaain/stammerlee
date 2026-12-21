@@ -78,15 +78,6 @@ public enum ExerciseDetailType: String, CaseIterable, Identifiable, Hashable {
         case .narration: return "IconMirrorNarration"
         }
     }
-
-    public var defaultHighScore: Double {
-        switch self {
-        case .pictureDescription: return 9.6
-        case .prolongedSpeech: return 8.5
-        case .dialScene: return 7.8
-        case .narration: return 8.9
-        }
-    }
 }
 
 // MARK: - App State (Modern @Observable)
@@ -182,6 +173,15 @@ public final class AppState {
         isDialSceneCompleted
     }
 
+    public var hasCompletedAllExercises: Bool {
+        isProlongedSpeechCompleted
+            && hasCompletedFluencyLap
+            && isPictureDescriptionCompleted
+            && hasCompletedBeatBuddy
+            && isDialSceneCompleted
+            && !completedNarrationDifficulties.isEmpty
+    }
+
     public var beatBuddySelectedWords: Set<String> = ["Water", "University"]
     public var beatBuddyPracticeWords: [String] = []
     public var detectedStutterWords: [String] = []
@@ -245,7 +245,12 @@ public final class AppState {
         UserDefaults.standard.removeObject(forKey: "stamerlee_last_practice_day")
         UserDefaults.standard.removeObject(forKey: Self.lastScoresKey)
         UserDefaults.standard.removeObject(forKey: Self.scoreHistoryKey)
+        UserDefaults.standard.removeObject(forKey: Self.timestampedScoreHistoryKey)
+        UserDefaults.standard.removeObject(forKey: Self.installDateKey)
         UserDefaults.standard.removeObject(forKey: Self.persistedProgressKey)
+        timestampedScoreHistory = [:]
+        appInstallDate = Calendar.current.startOfDay(for: Date())
+        UserDefaults.standard.set(appInstallDate.timeIntervalSince1970, forKey: Self.installDateKey)
         walkthroughStep = 1
         try? Tips.resetDatastore()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
@@ -261,7 +266,17 @@ public final class AppState {
     private static let lastPracticeDayKey = "stamerlee_last_practice_day"
     private static let lastScoresKey = "stamerlee_last_exercise_scores"
     private static let scoreHistoryKey = "stamerlee_exercise_score_history"
+    private static let timestampedScoreHistoryKey = "stamerlee_timestamped_score_history"
+    private static let installDateKey = "stamerlee_install_date"
     private static let persistedProgressKey = "stamerlee_persisted_progress"
+
+    public struct ExerciseScoreEntry: Codable, Sendable {
+        public let date: Date
+        public let score: Double
+    }
+
+    public var appInstallDate: Date = Calendar.current.startOfDay(for: Date())
+    public var timestampedScoreHistory: [String: [ExerciseScoreEntry]] = [:]
 
     private struct PersistedAppProgress: Codable {
         var profileName: String
@@ -356,7 +371,7 @@ public final class AppState {
         completedNarrationDifficulties = Set(saved.completedNarrationDifficulties)
         detectedStutterWords = saved.detectedStutterWords
         generatedPracticeSentences = saved.generatedPracticeSentences
-        walkthroughStep = saved.walkthroughStep
+        walkthroughStep = hasCompletedAllExercises ? 7 : saved.walkthroughStep
         if !detectedStutterWords.isEmpty {
             let prioritized = buildBeatBuddyWords()
             beatBuddyPracticeWords = prioritized
@@ -394,6 +409,18 @@ public final class AppState {
         if let savedHistory = UserDefaults.standard.dictionary(forKey: Self.scoreHistoryKey) as? [String: [Double]] {
             exerciseScoreHistory = savedHistory
         }
+        let savedInstall = UserDefaults.standard.double(forKey: Self.installDateKey)
+        if savedInstall > 0 {
+            appInstallDate = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: savedInstall))
+        } else {
+            let todayStart = Calendar.current.startOfDay(for: Date())
+            appInstallDate = todayStart
+            UserDefaults.standard.set(todayStart.timeIntervalSince1970, forKey: Self.installDateKey)
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.timestampedScoreHistoryKey),
+           let decoded = try? JSONDecoder().decode([String: [ExerciseScoreEntry]].self, from: data) {
+            timestampedScoreHistory = decoded
+        }
     }
 
     public func recordExerciseScore(_ type: ExerciseDetailType, score: Double) {
@@ -405,8 +432,56 @@ public final class AppState {
             history = Array(history.suffix(20))
         }
         exerciseScoreHistory[type.rawValue] = history
+        var dated = timestampedScoreHistory[type.rawValue] ?? []
+        dated.append(ExerciseScoreEntry(date: Date(), score: clamped))
+        if dated.count > 200 {
+            dated = Array(dated.suffix(200))
+        }
+        timestampedScoreHistory[type.rawValue] = dated
         UserDefaults.standard.set(lastExerciseScores, forKey: Self.lastScoresKey)
         UserDefaults.standard.set(exerciseScoreHistory, forKey: Self.scoreHistoryKey)
+        if let encoded = try? JSONEncoder().encode(timestampedScoreHistory) {
+            UserDefaults.standard.set(encoded, forKey: Self.timestampedScoreHistoryKey)
+        }
+    }
+
+    public func weekIndexSinceInstall(for date: Date = Date()) -> Int {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: appInstallDate)
+        let target = cal.startOfDay(for: date)
+        let days = max(0, cal.dateComponents([.day], from: start, to: target).day ?? 0)
+        return days / 7
+    }
+
+    public func currentWeekAverageScore(for type: ExerciseDetailType) -> Double? {
+        let currentWeek = weekIndexSinceInstall()
+        let entries = (timestampedScoreHistory[type.rawValue] ?? []).filter {
+            weekIndexSinceInstall(for: $0.date) == currentWeek
+        }
+        guard !entries.isEmpty else { return nil }
+        let avg = entries.map(\.score).reduce(0, +) / Double(entries.count)
+        return (avg * 10.0).rounded() / 10.0
+    }
+
+    public func weeklyAverageBuckets(for type: ExerciseDetailType) -> [(label: String, average: Double?)] {
+        let currentWeek = weekIndexSinceInstall()
+        let startWeek = max(0, currentWeek - 3)
+        let entries = timestampedScoreHistory[type.rawValue] ?? []
+        var grouped: [Int: [Double]] = [:]
+        for entry in entries {
+            let w = weekIndexSinceInstall(for: entry.date)
+            grouped[w, default: []].append(entry.score)
+        }
+        return (startWeek...(startWeek + 3)).map { weekIdx in
+            let label = "Week \(weekIdx + 1)"
+            if let scores = grouped[weekIdx], !scores.isEmpty {
+                let avg = scores.reduce(0, +) / Double(scores.count)
+                return (label: label, average: (avg * 10.0).rounded() / 10.0)
+            } else if weekIdx == currentWeek, let fallback = lastScore(for: type) {
+                return (label: label, average: fallback)
+            }
+            return (label: label, average: nil)
+        }
     }
 
     public func lastScore(for type: ExerciseDetailType) -> Double? {
@@ -454,6 +529,13 @@ public final class AppState {
     }
 
     public func advanceWalkthrough(afterCompleting completedStep: Int) {
+        if hasCompletedAllExercises {
+            if walkthroughStep != 7 {
+                walkthroughStep = 7
+                saveProgressState()
+            }
+            return
+        }
         if walkthroughStep == completedStep {
             walkthroughStep = completedStep + 1
             saveProgressState()

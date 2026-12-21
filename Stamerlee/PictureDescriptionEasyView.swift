@@ -153,22 +153,11 @@ public struct PictureDescriptionEasyView: View {
         }
     }
 
-    private var scoreText: String {
-        switch difficulty {
-        case "Hard":
-            return "6.8"
-        case "Medium":
-            return "7.5"
-        default:
-            return "8.3"
-        }
-    }
-
     private var analysisView: some View {
         ExerciseAnalysisSkeletonView(
-            scoreText: computedScoreText ?? scoreText,
+            scoreText: computedScoreText ?? "0.0",
             maxScoreText: "/ 10",
-            subtitle: speechAnalysisSubtitle ?? "Great job completing your picture description session!",
+            subtitle: speechAnalysisSubtitle ?? "Unable to calculate score.",
             wordsList: detectedWordsInSession,
             selectedWords: $state.beatBuddySelectedWords,
             onDone: {
@@ -258,7 +247,7 @@ public struct PictureDescriptionEasyView: View {
                 }
             } else {
                 computedScoreText = "0.0"
-                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to analyze fluency.)"
+                speechAnalysisSubtitle = "Unable to calculate score. Start the stutter API server to analyze fluency."
             }
             isAnalyzingSpeech = false
         } else {

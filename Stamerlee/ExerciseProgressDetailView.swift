@@ -7,9 +7,7 @@ import UIKit
 public struct ExerciseProgressDetailView: View {
     @Bindable public var state: AppState
     @State private var didAppearContent = false
-    @State private var selectedWeekIndex: Int? = 2 // Default to Week 3 (highest, matching reference)
-    @State private var selectedMonth: Int = min(Calendar.current.component(.month, from: Date()), 11) // 1–11 (Jan–Nov)
-    @State private var prolongedCategory: String = "Words" // Only for Prolonged Speech
+    @State private var selectedWeekIndex: Int? = 0
     
     public init(state: AppState) {
         self.state = state
@@ -19,141 +17,24 @@ public struct ExerciseProgressDetailView: View {
         state.selectedExerciseDetail
     }
     
-    // MARK: - Month & category–aware data
-    
-    /// Last played score (or highest recorded score) for this exercise
+    /// Highest recorded score for this exercise
     private var highScore: Double {
-        if let last = state.lastScore(for: exercise) {
-            return last
-        }
         let recent = state.recentScores(for: exercise)
         if let maxRecent = recent.max() {
             return maxRecent
         }
-        return exercise.defaultHighScore
-    }
-    
-    /// Week scores for the selected month (prefers real recorded session scores)
-    private var monthlyScores: [Double] {
-        currentMonthScores
-    }
-    
-    /// Look up 4-week scores for the current exercise + month + category
-    private var currentMonthScores: [Double] {
-        let recorded = state.recentScores(for: exercise)
-        if !recorded.isEmpty {
-            let tail = Array(recorded.suffix(4))
-            if tail.count == 4 {
-                return tail
-            }
-            let pad = Array(repeating: tail.first ?? 0.0, count: 4 - tail.count)
-            return pad + tail
+        if let last = state.lastScore(for: exercise) {
+            return last
         }
-        let monthIdx = min(max(selectedMonth - 1, 0), 10)
-        if exercise == .prolongedSpeech {
-            return Self.prolongedMonthlyData[prolongedCategory]?[monthIdx] ?? [7.0, 7.0, 7.0, 7.0]
+        if exercise == .prolongedSpeech, let easy = state.prolongedEasyScore {
+            return easy
         }
-        return Self.exerciseMonthlyData[exercise]?[monthIdx] ?? [7.0, 7.0, 7.0, 7.0]
+        return 0.0
     }
     
-    // MARK: - Static score tables (11 months: Jan–Nov × 4 weeks each)
-    
-    /// Per-exercise, per-month scores (all exercises except Prolonged Speech categories)
-    private static let exerciseMonthlyData: [ExerciseDetailType: [[Double]]] = [
-        .pictureDescription: [
-            [6.2, 6.5, 6.8, 7.0],  // Jan
-            [6.8, 7.0, 7.2, 7.4],  // Feb
-            [7.0, 7.3, 7.1, 7.5],  // Mar
-            [7.2, 7.6, 7.8, 7.4],  // Apr
-            [7.5, 7.8, 8.0, 7.9],  // May
-            [7.8, 8.1, 8.3, 8.0],  // Jun
-            [8.0, 8.2, 8.5, 8.3],  // Jul
-            [8.1, 8.4, 8.6, 8.5],  // Aug
-            [8.3, 8.6, 8.8, 8.7],  // Sep
-            [8.5, 8.8, 9.2, 9.0],  // Oct
-            [7.4, 8.2, 9.6, 8.8],  // Nov (current) - High score is 9.6
-        ],
-        .dialScene: [
-            [5.0, 5.2, 5.5, 5.3],  // Jan
-            [5.4, 5.6, 5.8, 5.7],  // Feb
-            [5.8, 6.0, 6.2, 6.1],  // Mar
-            [6.0, 6.3, 6.5, 6.4],  // Apr
-            [6.2, 6.5, 6.8, 6.6],  // May
-            [6.4, 6.7, 7.0, 6.8],  // Jun
-            [6.6, 6.9, 7.2, 7.0],  // Jul
-            [6.8, 7.1, 7.4, 7.2],  // Aug
-            [7.0, 7.3, 7.5, 7.4],  // Sep
-            [7.1, 7.4, 7.6, 7.5],  // Oct
-            [6.2, 7.0, 7.8, 7.4],  // Nov (current) - High score is 7.8
-        ],
-        .narration: [
-            [6.0, 6.3, 6.5, 6.4],  // Jan
-            [6.5, 6.8, 7.0, 6.9],  // Feb
-            [7.0, 7.2, 7.4, 7.3],  // Mar
-            [7.2, 7.5, 7.8, 7.6],  // Apr
-            [7.5, 7.8, 8.0, 7.9],  // May
-            [7.8, 8.0, 8.3, 8.1],  // Jun
-            [8.0, 8.3, 8.5, 8.4],  // Jul
-            [8.2, 8.5, 8.7, 8.6],  // Aug
-            [8.4, 8.6, 8.8, 8.7],  // Sep
-            [8.5, 8.7, 8.8, 8.7],  // Oct
-            [7.8, 8.4, 8.9, 8.6],  // Nov (current) - High score is 8.9
-        ],
-    ]
-    
-    /// Prolonged Speech: per-category, per-month scores
-    private static let prolongedMonthlyData: [String: [[Double]]] = [
-        "Words": [
-            [6.0, 6.3, 6.5, 6.4],  // Jan
-            [6.5, 6.8, 7.0, 6.9],  // Feb
-            [6.8, 7.0, 7.2, 7.1],  // Mar
-            [7.0, 7.3, 7.5, 7.4],  // Apr
-            [7.2, 7.5, 7.8, 7.6],  // May
-            [7.4, 7.7, 8.0, 7.8],  // Jun
-            [7.6, 7.9, 8.2, 8.0],  // Jul
-            [7.8, 8.1, 8.3, 8.2],  // Aug
-            [8.0, 8.2, 8.4, 8.3],  // Sep
-            [8.1, 8.3, 8.4, 8.3],  // Oct
-            [7.0, 7.8, 8.5, 8.2],  // Nov (current) - High score is 8.5
-        ],
-        "Sentences": [
-            [5.5, 5.8, 6.0, 5.9],  // Jan
-            [6.0, 6.3, 6.5, 6.4],  // Feb
-            [6.3, 6.5, 6.8, 6.6],  // Mar
-            [6.5, 6.8, 7.0, 6.9],  // Apr
-            [6.8, 7.0, 7.3, 7.1],  // May
-            [7.0, 7.3, 7.5, 7.4],  // Jun
-            [7.2, 7.5, 7.7, 7.6],  // Jul
-            [7.4, 7.6, 7.8, 7.7],  // Aug
-            [7.5, 7.7, 7.8, 7.7],  // Sep
-            [7.6, 7.8, 7.9, 7.8],  // Oct
-            [6.5, 7.2, 8.0, 7.6],  // Nov (current) - High score is 8.0
-        ],
-        "Paragraphs": [
-            [5.0, 5.3, 5.5, 5.4],  // Jan
-            [5.5, 5.8, 6.0, 5.9],  // Feb
-            [5.8, 6.0, 6.2, 6.1],  // Mar
-            [6.0, 6.3, 6.4, 6.3],  // Apr
-            [6.3, 6.5, 6.7, 6.6],  // May
-            [6.5, 6.7, 6.9, 6.8],  // Jun
-            [6.7, 6.9, 7.1, 7.0],  // Jul
-            [6.9, 7.1, 7.3, 7.2],  // Aug
-            [7.0, 7.2, 7.4, 7.3],  // Sep
-            [7.1, 7.3, 7.4, 7.3],  // Oct
-            [6.0, 6.8, 7.5, 7.0],  // Nov (current) - High score is 7.5
-        ],
-    ]
-    
-    private let weekLabels = ["Week 1", "Week 2", "Week 3", "Week 4"]
-    
-    private let monthNames = [
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November"
-    ]
-    private let monthShort = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov"
-    ]
+    private var weeklyBuckets: [(label: String, average: Double?)] {
+        state.weeklyAverageBuckets(for: exercise)
+    }
     
     public var body: some View {
         ZStack(alignment: .top) {
@@ -171,18 +52,11 @@ public struct ExerciseProgressDetailView: View {
                         .padding(.top, 14)
                         .padding(.horizontal, 24)
                     
-                    // Header Info (Icon + Title + Subtitle)
+                    // Header Info (Icon + Title)
                     headerSection
                         .padding(.horizontal, 24)
                         .padding(.top, 16)
-                        .padding(.bottom, exercise == .prolongedSpeech ? 14 : 22)
-                    
-                    // Prolonged Speech category picker (affects entire screen)
-                    if exercise == .prolongedSpeech {
-                        prolongedCategoryPicker
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, 18)
-                    }
+                        .padding(.bottom, 22)
                     
                     // Content Cards
                     VStack(spacing: 20) {
@@ -286,54 +160,27 @@ public struct ExerciseProgressDetailView: View {
         }
     }
     
-    // MARK: - Prolonged Speech Category Picker
-    private var prolongedCategoryPicker: some View {
-        HStack(spacing: 0) {
-            ForEach(["Words", "Sentences", "Paragraphs"], id: \.self) { category in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        prolongedCategory = category
-                        updateSelectedWeek()
-                    }
-                } label: {
-                    Text(category)
-                        .font(.system(size: 14, weight: prolongedCategory == category ? .bold : .medium, design: .rounded))
-                        .foregroundStyle(
-                            prolongedCategory == category
-                            ? .white
-                            : Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255)
-                        )
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(
-                            prolongedCategory == category
-                            ? Color(red: 139 / 255, green: 112 / 255, blue: 245 / 255)
-                            : Color.clear
-                        )
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
+    private func updateSelectedWeek() {
+        let buckets = weeklyBuckets
+        if let best = buckets.enumerated().compactMap({ idx, item in item.average.map { (idx, $0) } }).max(by: { $0.1 < $1.1 }) {
+            selectedWeekIndex = best.0
+        } else {
+            selectedWeekIndex = 0
         }
-        .padding(3)
-        .background(Color.white.opacity(0.08))
-        .clipShape(Capsule())
     }
-    
+
     // MARK: - 1. High Score Card
     private var highScoreCard: some View {
         HStack(alignment: .center, spacing: 14) {
-            // Trophy Asset (trophy.png)
             trophyIconView
                 .frame(width: 44, height: 44)
-            
+
             Text("High Score")
                 .font(.system(size: 17, weight: .bold, design: .rounded))
                 .foregroundStyle(Color(red: 25 / 255, green: 22 / 255, blue: 45 / 255))
-            
+
             Spacer()
-            
-            // Lavender Score Badge
+
             HStack(alignment: .lastTextBaseline, spacing: 2) {
                 Text(String(format: "%.1f", highScore))
                     .font(.system(size: 28, weight: .heavy, design: .rounded))
@@ -351,13 +198,6 @@ public struct ExerciseProgressDetailView: View {
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity)
         .background(glassCardBackground(cornerRadius: 22))
-    }
-    
-    private func updateSelectedWeek() {
-        let scores = currentMonthScores
-        if let maxVal = scores.max(), let idx = scores.firstIndex(of: maxVal) {
-            selectedWeekIndex = idx
-        }
     }
 
     @ViewBuilder
@@ -410,47 +250,17 @@ public struct ExerciseProgressDetailView: View {
     // MARK: - 2. Exercise Progress Card (Bar Chart)
     private var exerciseProgressCard: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Top Row: Title + Month Picker
             HStack {
-                Text("Exercise Progress")
+                Text("Weekly Average")
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(Color(red: 25 / 255, green: 22 / 255, blue: 45 / 255))
                 
                 Spacer()
-                
-                Menu {
-                    ForEach(1...11, id: \.self) { month in
-                        Button {
-                            selectedMonth = month
-                            updateSelectedWeek()
-                        } label: {
-                            HStack {
-                                Text(monthNames[month - 1])
-                                if month == selectedMonth {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(monthShort[selectedMonth - 1])
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundStyle(Color(red: 125 / 255, green: 90 / 255, blue: 230 / 255))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(Color(red: 238 / 255, green: 232 / 255, blue: 254 / 255))
-                    .clipShape(Capsule())
-                }
             }
             
-            // Static Bar Chart matching screenshot
             WeeklyBarChart(
-                scores: monthlyScores,
-                labels: weekLabels,
+                scores: weeklyBuckets.map(\.average),
+                labels: weeklyBuckets.map(\.label),
                 selectedIndex: $selectedWeekIndex
             )
             .padding(.top, 4)
@@ -486,7 +296,7 @@ public struct ExerciseProgressDetailView: View {
     
 // MARK: - Weekly Bar Chart (Dynamic score-based gradient intensity)
 private struct WeeklyBarChart: View {
-    let scores: [Double]
+    let scores: [Double?]
     let labels: [String]
     @Binding var selectedIndex: Int?
     
@@ -501,9 +311,13 @@ private struct WeeklyBarChart: View {
                 
                 VStack(spacing: 8) {
                     // 1. Score above bar
-                    Text(String(format: "%.1f", score))
+                    Text(score.map { String(format: "%.1f", $0) } ?? "—")
                         .font(.system(size: 16, weight: isSelected ? .heavy : .bold, design: .rounded))
-                        .foregroundStyle(Color(red: 25 / 255, green: 22 / 255, blue: 45 / 255))
+                        .foregroundStyle(
+                            score == nil
+                            ? Color(red: 150 / 255, green: 145 / 255, blue: 175 / 255)
+                            : Color(red: 25 / 255, green: 22 / 255, blue: 45 / 255)
+                        )
                     
                     // 2. Rounded Vertical Bar (color intensity scales low to high according to the score)
                     ZStack(alignment: .bottom) {
@@ -549,15 +363,26 @@ private struct WeeklyBarChart: View {
     }
     
     /// Maps score from light lavender (low score) to deep vibrant purple (high score)
-    private func barGradient(for score: Double) -> LinearGradient {
-        let minScore = scores.min() ?? 5.0
-        let maxScore = scores.max() ?? 10.0
+    private func barGradient(for score: Double?) -> LinearGradient {
+        guard let score else {
+            return LinearGradient(
+                colors: [
+                    Color(red: 228 / 255, green: 226 / 255, blue: 245 / 255),
+                    Color(red: 215 / 255, green: 212 / 255, blue: 238 / 255)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        let validScores = scores.compactMap { $0 }
+        let minScore = validScores.min() ?? 0.0
+        let maxScore = validScores.max() ?? 10.0
         let scoreRange = max(maxScore - minScore, 0.4)
         
         let relFactor = CGFloat(max(0.0, min(1.0, (score - minScore) / scoreRange)))
-        let absFactor = CGFloat(max(0.0, min(1.0, (score - 5.0) / 4.8)))
+        let absFactor = CGFloat(max(0.0, min(1.0, score / 10.0)))
         
-        // Blend 65% relative (to ensure distinct shades within the month) and 35% absolute
+        // Blend 65% relative (to ensure distinct shades within the window) and 35% absolute
         let t = 0.35 * absFactor + 0.65 * relFactor
         
         // Light (t = 0.0): gentle soft lavender
@@ -580,9 +405,10 @@ private struct WeeklyBarChart: View {
         )
     }
     
-    private func computeBarHeight(score: Double) -> CGFloat {
-        let minH: CGFloat = 58
-        let factor = CGFloat(max(0.0, min(1.0, (score - 5.0) / 4.8)))
+    private func computeBarHeight(score: Double?) -> CGFloat {
+        guard let score else { return 24 }
+        let minH: CGFloat = 40
+        let factor = CGFloat(max(0.0, min(1.0, score / 10.0)))
         return minH + (maxBarHeight - minH) * factor
     }
 }
