@@ -245,6 +245,7 @@ public final class AppState {
         UserDefaults.standard.removeObject(forKey: "stamerlee_last_practice_day")
         UserDefaults.standard.removeObject(forKey: Self.lastScoresKey)
         UserDefaults.standard.removeObject(forKey: Self.scoreHistoryKey)
+        UserDefaults.standard.removeObject(forKey: Self.persistedProgressKey)
         walkthroughStep = 1
         try? Tips.resetDatastore()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
@@ -253,12 +254,115 @@ public final class AppState {
 
     public init() {
         loadStreakState()
+        loadProgressState()
     }
 
     private static let streakDaysKey = "stamerlee_streak_days"
     private static let lastPracticeDayKey = "stamerlee_last_practice_day"
     private static let lastScoresKey = "stamerlee_last_exercise_scores"
     private static let scoreHistoryKey = "stamerlee_exercise_score_history"
+    private static let persistedProgressKey = "stamerlee_persisted_progress"
+
+    private struct PersistedAppProgress: Codable {
+        var profileName: String
+        var userName: String
+        var fluencyLapPreviousWordCount: Int
+        var fluencyLapPersonalBest: Int
+        var hasCompletedFluencyLap: Bool
+        var hasCompletedFluencyLapIntro: Bool
+        var hasSeenProlongedSpeechIntro: Bool
+        var hasSeenPictureDescriptionIntro: Bool
+        var hasSeenDialSceneIntro: Bool
+        var hasSeenNarrationIntro: Bool
+        var hasSeenBeatBuddyIntro: Bool
+        var completedProlongedDifficulties: [String]
+        var hasAttemptedProlongedEasy: Bool
+        var hasReceivedProlongedEasyScore: Bool
+        var prolongedEasyScore: Double?
+        var prolongedSpeechScores: [String: Double]
+        var hasCompletedPictureDescription: Bool
+        var hasAttemptedPictureDescription: Bool
+        var completedPictureDescriptionDifficulties: [String]
+        var hasCompletedDialScene: Bool
+        var hasAttemptedDialScene: Bool
+        var hasCompletedBeatBuddy: Bool
+        var completedNarrationDifficulties: [String]
+        var detectedStutterWords: [String]
+        var generatedPracticeSentences: [String: String]
+        var walkthroughStep: Int
+    }
+
+    public func saveProgressState() {
+        let snapshot = PersistedAppProgress(
+            profileName: profileName,
+            userName: userName,
+            fluencyLapPreviousWordCount: fluencyLapPreviousWordCount,
+            fluencyLapPersonalBest: fluencyLapPersonalBest,
+            hasCompletedFluencyLap: hasCompletedFluencyLap,
+            hasCompletedFluencyLapIntro: hasCompletedFluencyLapIntro,
+            hasSeenProlongedSpeechIntro: hasSeenProlongedSpeechIntro,
+            hasSeenPictureDescriptionIntro: hasSeenPictureDescriptionIntro,
+            hasSeenDialSceneIntro: hasSeenDialSceneIntro,
+            hasSeenNarrationIntro: hasSeenNarrationIntro,
+            hasSeenBeatBuddyIntro: hasSeenBeatBuddyIntro,
+            completedProlongedDifficulties: Array(completedProlongedDifficulties),
+            hasAttemptedProlongedEasy: hasAttemptedProlongedEasy,
+            hasReceivedProlongedEasyScore: hasReceivedProlongedEasyScore,
+            prolongedEasyScore: prolongedEasyScore,
+            prolongedSpeechScores: prolongedSpeechScores,
+            hasCompletedPictureDescription: hasCompletedPictureDescription,
+            hasAttemptedPictureDescription: hasAttemptedPictureDescription,
+            completedPictureDescriptionDifficulties: Array(completedPictureDescriptionDifficulties),
+            hasCompletedDialScene: hasCompletedDialScene,
+            hasAttemptedDialScene: hasAttemptedDialScene,
+            hasCompletedBeatBuddy: hasCompletedBeatBuddy,
+            completedNarrationDifficulties: Array(completedNarrationDifficulties),
+            detectedStutterWords: detectedStutterWords,
+            generatedPracticeSentences: generatedPracticeSentences,
+            walkthroughStep: walkthroughStep
+        )
+        if let data = try? JSONEncoder().encode(snapshot) {
+            UserDefaults.standard.set(data, forKey: Self.persistedProgressKey)
+        }
+    }
+
+    public func loadProgressState() {
+        guard let data = UserDefaults.standard.data(forKey: Self.persistedProgressKey),
+              let saved = try? JSONDecoder().decode(PersistedAppProgress.self, from: data) else {
+            return
+        }
+        profileName = saved.profileName
+        userName = saved.userName
+        fluencyLapPreviousWordCount = saved.fluencyLapPreviousWordCount
+        fluencyLapPersonalBest = saved.fluencyLapPersonalBest
+        hasCompletedFluencyLap = saved.hasCompletedFluencyLap
+        hasCompletedFluencyLapIntro = saved.hasCompletedFluencyLapIntro
+        hasSeenProlongedSpeechIntro = saved.hasSeenProlongedSpeechIntro
+        hasSeenPictureDescriptionIntro = saved.hasSeenPictureDescriptionIntro
+        hasSeenDialSceneIntro = saved.hasSeenDialSceneIntro
+        hasSeenNarrationIntro = saved.hasSeenNarrationIntro
+        hasSeenBeatBuddyIntro = saved.hasSeenBeatBuddyIntro
+        completedProlongedDifficulties = Set(saved.completedProlongedDifficulties)
+        hasAttemptedProlongedEasy = saved.hasAttemptedProlongedEasy
+        hasReceivedProlongedEasyScore = saved.hasReceivedProlongedEasyScore
+        prolongedEasyScore = saved.prolongedEasyScore
+        prolongedSpeechScores = saved.prolongedSpeechScores
+        hasCompletedPictureDescription = saved.hasCompletedPictureDescription
+        hasAttemptedPictureDescription = saved.hasAttemptedPictureDescription
+        completedPictureDescriptionDifficulties = Set(saved.completedPictureDescriptionDifficulties)
+        hasCompletedDialScene = saved.hasCompletedDialScene
+        hasAttemptedDialScene = saved.hasAttemptedDialScene
+        hasCompletedBeatBuddy = saved.hasCompletedBeatBuddy
+        completedNarrationDifficulties = Set(saved.completedNarrationDifficulties)
+        detectedStutterWords = saved.detectedStutterWords
+        generatedPracticeSentences = saved.generatedPracticeSentences
+        walkthroughStep = saved.walkthroughStep
+        if !detectedStutterWords.isEmpty {
+            let prioritized = buildBeatBuddyWords()
+            beatBuddyPracticeWords = prioritized
+            beatBuddySelectedWords = Set(prioritized)
+        }
+    }
 
     private static func dayKey(for date: Date) -> String {
         let formatter = DateFormatter()
@@ -346,11 +450,13 @@ public final class AppState {
             self.navigationDirection = forward ? .trailing : .leading
             self.currentScreen = screen
         }
+        saveProgressState()
     }
 
     public func advanceWalkthrough(afterCompleting completedStep: Int) {
         if walkthroughStep == completedStep {
             walkthroughStep = completedStep + 1
+            saveProgressState()
         }
     }
 
@@ -358,6 +464,7 @@ public final class AppState {
         hasCompletedFluencyLap = true
         advanceWalkthrough(afterCompleting: 2)
         recordPracticeActivity()
+        saveProgressState()
     }
 
     public func recordProlongedScore(difficulty: String, score: Double) {
@@ -371,6 +478,7 @@ public final class AppState {
         recordExerciseScore(.prolongedSpeech, score: score)
         advanceWalkthrough(afterCompleting: 1)
         recordPracticeActivity()
+        saveProgressState()
     }
 
     @MainActor
@@ -380,6 +488,7 @@ public final class AppState {
         completedPictureDescriptionDifficulties.insert("Completed")
         advanceWalkthrough(afterCompleting: 3)
         recordPracticeActivity()
+        saveProgressState()
         prefetchedPictureDescription = nil
         pictureDescriptionPrefetchTask?.cancel()
         pictureDescriptionPrefetchTask = nil
@@ -388,12 +497,14 @@ public final class AppState {
 
     public func attemptPictureDescription() {
         hasAttemptedPictureDescription = true
+        saveProgressState()
     }
 
     public func completeBeatBuddy() {
         hasCompletedBeatBuddy = true
         advanceWalkthrough(afterCompleting: 4)
         recordPracticeActivity()
+        saveProgressState()
     }
 
     public func completeDialScene() {
@@ -401,6 +512,7 @@ public final class AppState {
         hasCompletedDialScene = true
         advanceWalkthrough(afterCompleting: 5)
         recordPracticeActivity()
+        saveProgressState()
     }
 
     @MainActor
@@ -408,6 +520,7 @@ public final class AppState {
         completedNarrationDifficulties.insert("Completed")
         advanceWalkthrough(afterCompleting: 6)
         recordPracticeActivity()
+        saveProgressState()
         prefetchedNarrationQuestion = nil
         narrationPrefetchTask?.cancel()
         narrationPrefetchTask = nil
@@ -692,6 +805,7 @@ public final class AppState {
             let prioritized = buildBeatBuddyWords()
             beatBuddyPracticeWords = prioritized
             beatBuddySelectedWords = Set(prioritized)
+            saveProgressState()
             prefetchFluencyLapWords(force: true)
             let wordsSnapshot = detectedStutterWords
             Task { @MainActor [weak self] in
@@ -716,9 +830,9 @@ public final class AppState {
                 instructions: """
                 You create ultra-short speech-therapy practice sentences for small function words (pronouns, helping verbs, articles).
                 Rules:
-                - Output ONLY ONE grammatically natural, complete 3 to 4 word sentence ending with a period.
-                - Use proper articles and natural English grammar (e.g., "He is a boy." NOT "He is boy.").
-                - Include the given word naturally.
+                - Output ONLY ONE grammatically natural, complete sentence with STRICTLY 3 or 4 words total (maximum 4 words, never 5+).
+                - Examples: "I am ready." / "He is a boy." / "She likes music." / "They are coming." / "It is good." / "The dog runs."
+                - Never use broken grammar like "He is boy."
                 - No quotes, no explanations, no extra text.
                 """
             )
@@ -727,15 +841,34 @@ public final class AppState {
             for word in targets {
                 let key = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 guard generatedPracticeSentences[key] == nil else { continue }
-                let prompt = "Write one natural 3 to 4 word practice sentence using the word \"\(word)\"."
+                let prompt = "Write one natural 3-word sentence using \"\(word)\" (strictly 3 to 4 words max)."
                 if let response = try? await session.respond(
                     to: prompt,
-                    options: GenerationOptions(temperature: 0.4, maximumResponseTokens: 20)
+                    options: GenerationOptions(temperature: 0.3, maximumResponseTokens: 14)
                 ) {
-                    let sentence = response.content
+                    var sentence = response.content
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                         .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'"))
-                    if !sentence.isEmpty, sentence.contains(" ") {
+                    var wordCount = sentence.split(whereSeparator: \.isWhitespace).count
+
+                    // If model exceeded 4 words, retry once with stricter instruction
+                    if wordCount > 4 {
+                        if let retry = try? await session.respond(
+                            to: "Make it shorter: strictly 3 words using \"\(word)\", e.g. \"He is a boy.\"",
+                            options: GenerationOptions(temperature: 0.2, maximumResponseTokens: 12)
+                        ) {
+                            let candidate = retry.content
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                                .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'"))
+                            let retryCount = candidate.split(whereSeparator: \.isWhitespace).count
+                            if (2...4).contains(retryCount) {
+                                sentence = candidate
+                                wordCount = retryCount
+                            }
+                        }
+                    }
+
+                    if (2...4).contains(wordCount) {
                         generatedPracticeSentences[key] = sentence
                         updated = true
                     }
@@ -746,6 +879,7 @@ public final class AppState {
                 let prioritized = buildBeatBuddyWords()
                 beatBuddyPracticeWords = prioritized
                 beatBuddySelectedWords = Set(prioritized)
+                saveProgressState()
             }
         }
         #endif
@@ -770,6 +904,7 @@ public final class AppState {
             let prioritized = buildBeatBuddyWords()
             beatBuddyPracticeWords = prioritized
             beatBuddySelectedWords = Set(prioritized)
+            saveProgressState()
             prefetchFluencyLapWords(force: true)
         }
     }

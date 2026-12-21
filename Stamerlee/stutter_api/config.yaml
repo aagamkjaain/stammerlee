@@ -73,7 +73,7 @@ inference:
   min_event_duration_sec: 0.35
   merge_gap_sec: 0.15
   use_vad: true
-  vad_threshold: 0.5
+  vad_threshold: 0.3
   asr:
     backend: faster-whisper  # "faster-whisper", "whisperx", or "wav2vec2-ctc"
     model_size: base

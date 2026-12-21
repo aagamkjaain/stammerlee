@@ -489,72 +489,37 @@ public struct BeatBuddyPracticeView: View {
 
     private var promptDisplay: some View {
         let syllables = currentSyllables
+        let isSentence = currentWord.contains(" ")
 
         return VStack(spacing: 16) {
-            // Full original word caption
+            // Full original word/sentence caption
             Text(currentWord)
-                .font(.system(size: 19, weight: .semibold, design: .rounded))
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
                 .foregroundStyle(StamerleeTheme.textSecondaryDark)
+                .multilineTextAlignment(.center)
                 .opacity(0.9)
 
-            // Syllables broken with hyphens and animated to the metronome beat
-            HStack(spacing: 8) {
-                ForEach(Array(syllables.enumerated()), id: \.offset) { index, syllable in
-                    let isActive = (index == activeSyllableIndex) && isMetronomeActive
-
-                    HStack(spacing: 8) {
-                        VStack(spacing: 8) {
-                            Text(syllable)
-                                .font(.system(size: syllableFontSize(for: syllables), weight: .bold, design: .rounded))
-                                .foregroundStyle(
-                                    isActive
-                                        ? AnyShapeStyle(
-                                            LinearGradient(
-                                                colors: [
-                                                    Color(red: 175 / 255, green: 145 / 255, blue: 255 / 255),
-                                                    Color(red: 100 / 255, green: 225 / 255, blue: 255 / 255)
-                                                ],
-                                                startPoint: .topLeading,
-                                                endPoint: .bottomTrailing
-                                            )
-                                        )
-                                        : AnyShapeStyle(Color.white.opacity(0.35))
-                                )
-                                .scaleEffect(isActive ? (isBeating ? 1.08 : 1.04) : 1.0)
-                                .shadow(
-                                    color: isActive
-                                        ? Color(red: 139 / 255, green: 92 / 255, blue: 246 / 255).opacity(isBeating ? 0.8 : 0.4)
-                                        : .clear,
-                                    radius: isBeating ? 14 : 7
-                                )
-
-                            // Glowing beat indicator capsule beneath active syllable
-                            Capsule()
-                                .fill(
-                                    isActive
-                                        ? LinearGradient(
-                                            colors: [StamerleeTheme.primaryBlue, Color.cyan],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        )
-                                        : LinearGradient(
-                                            colors: [Color.white.opacity(0.12), Color.white.opacity(0.12)],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        )
-                                )
-                                .frame(width: isActive ? 32 : 14, height: 4.5)
-                                .shadow(color: isActive ? Color.cyan.opacity(0.7) : .clear, radius: 4)
+            // Words or syllables animated to the metronome beat
+            Group {
+                if isSentence {
+                    BeatWordFlowLayout(horizontalSpacing: 14, verticalSpacing: 14) {
+                        ForEach(Array(syllables.enumerated()), id: \.offset) { index, syllable in
+                            syllableBeatItem(syllable, index: index, total: syllables.count, isSentence: true)
                         }
-                        .animation(.spring(response: 0.22, dampingFraction: 0.6), value: isActive)
-                        .animation(.spring(response: 0.18, dampingFraction: 0.5), value: isBeating)
-
-                        if index < syllables.count - 1 {
-                            Text(currentWord.contains(" ") ? " " : "-")
-                                .font(.system(size: 32, weight: .bold, design: .rounded))
-                                .foregroundStyle(Color.white.opacity(0.30))
-                                .padding(.horizontal, 2)
-                                .padding(.bottom, 10)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        ForEach(Array(syllables.enumerated()), id: \.offset) { index, syllable in
+                            HStack(spacing: 8) {
+                                syllableBeatItem(syllable, index: index, total: syllables.count, isSentence: false)
+                                if index < syllables.count - 1 {
+                                    Text("-")
+                                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                                        .foregroundStyle(Color.white.opacity(0.30))
+                                        .padding(.horizontal, 2)
+                                        .padding(.bottom, 10)
+                                }
+                            }
                         }
                     }
                 }
@@ -577,6 +542,59 @@ public struct BeatBuddyPracticeView: View {
                     }
                 }
         )
+    }
+
+    @ViewBuilder
+    private func syllableBeatItem(_ syllable: String, index: Int, total: Int, isSentence: Bool) -> some View {
+        let isActive = (index == activeSyllableIndex) && isMetronomeActive
+        let fontSize: CGFloat = isSentence ? 30 : syllableFontSize(for: currentSyllables)
+
+        VStack(spacing: 8) {
+            Text(syllable)
+                .font(.system(size: fontSize, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(
+                    isActive
+                        ? AnyShapeStyle(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 175 / 255, green: 145 / 255, blue: 255 / 255),
+                                    Color(red: 100 / 255, green: 225 / 255, blue: 255 / 255)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        : AnyShapeStyle(Color.white.opacity(0.35))
+                )
+                .scaleEffect(isActive ? (isBeating ? 1.08 : 1.04) : 1.0)
+                .shadow(
+                    color: isActive
+                        ? Color(red: 139 / 255, green: 92 / 255, blue: 246 / 255).opacity(isBeating ? 0.8 : 0.4)
+                        : .clear,
+                    radius: isBeating ? 14 : 7
+                )
+
+            Capsule()
+                .fill(
+                    isActive
+                        ? LinearGradient(
+                            colors: [StamerleeTheme.primaryBlue, Color.cyan],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        : LinearGradient(
+                            colors: [Color.white.opacity(0.12), Color.white.opacity(0.12)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                )
+                .frame(width: isActive ? 32 : 14, height: 4.5)
+                .shadow(color: isActive ? Color.cyan.opacity(0.7) : .clear, radius: 4)
+        }
+        .animation(.spring(response: 0.22, dampingFraction: 0.6), value: isActive)
+        .animation(.spring(response: 0.18, dampingFraction: 0.5), value: isBeating)
     }
 
     private func syllableFontSize(for syllables: [String]) -> CGFloat {
@@ -1536,6 +1554,59 @@ public struct BeatBuddyIntroView: View {
             Image(name)
                 .resizable()
         }
+    }
+}
+
+private struct BeatWordFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 12
+    var verticalSpacing: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
+        let totalHeight = rows.reduce(CGFloat(0)) { $0 + $1.height }
+            + max(0, CGFloat(rows.count - 1)) * verticalSpacing
+        let maxRowWidth = rows.map(\.width).max() ?? 0
+        return CGSize(width: min(maxWidth, maxRowWidth), height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for row in rows {
+            var x = bounds.minX + (bounds.width - row.width) / 2
+            for item in row.items {
+                item.subview.place(at: CGPoint(x: x, y: y), proposal: .unspecified)
+                x += item.size.width + horizontalSpacing
+            }
+            y += row.height + verticalSpacing
+        }
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [(width: CGFloat, height: CGFloat, items: [(subview: LayoutSubview, size: CGSize)])] {
+        var rows: [(width: CGFloat, height: CGFloat, items: [(subview: LayoutSubview, size: CGSize)])] = []
+        var currentItems: [(subview: LayoutSubview, size: CGSize)] = []
+        var currentWidth: CGFloat = 0
+        var currentHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            let needed = currentItems.isEmpty ? size.width : currentWidth + horizontalSpacing + size.width
+            if !currentItems.isEmpty && needed > maxWidth {
+                rows.append((currentWidth, currentHeight, currentItems))
+                currentItems = [(subview, size)]
+                currentWidth = size.width
+                currentHeight = size.height
+            } else {
+                currentItems.append((subview, size))
+                currentWidth = needed
+                currentHeight = max(currentHeight, size.height)
+            }
+        }
+        if !currentItems.isEmpty {
+            rows.append((currentWidth, currentHeight, currentItems))
+        }
+        return rows
     }
 }
 

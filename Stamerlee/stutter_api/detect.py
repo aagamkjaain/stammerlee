@@ -114,15 +114,19 @@ def run_detection_pipeline(
     waveform = load_audio_ffmpeg(audio_path, target_sr=sample_rate)
     duration_sec = len(waveform) / sample_rate
 
-    # Optional Silero VAD
+    # Optional Silero VAD (fall back to full audio if VAD finds no segments)
     vad_segments = None
     if inf_cfg.get("use_vad", True):
         try:
-            vad_segments = get_speech_segments_vad(
+            detected_vad = get_speech_segments_vad(
                 waveform,
                 sample_rate=sample_rate,
-                threshold=float(inf_cfg.get("vad_threshold", 0.5)),
+                threshold=float(inf_cfg.get("vad_threshold", 0.3)),
             )
+            if detected_vad:
+                vad_segments = detected_vad
+            else:
+                print("[INFO] Silero VAD found no segments above threshold; processing full audio.")
         except Exception as exc:
             print(f"[WARN] Silero VAD skipped ({exc}); processing full audio.")
 
