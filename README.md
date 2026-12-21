@@ -1,119 +1,131 @@
-# Stamerlee iOS App (SwiftUI)
+# Stamerlee
 
-A modern, high-fidelity iOS frontend implementation of **Stamerlee** built with modern Swift and SwiftUI (iOS 17+ / Swift 6), faithfully reproducing all screens from the design screenshots with fully functional navigation, interactive states, and sound selections.
-
----
-
-## 📱 App Flow & Implemented Screens
-
-1. **Launch Screen** (`OnboardingViews.swift`)
-   - Deep midnight background (`#0B0C1E`) with bold centered "Stamerlee" typography and gentle breathing glow.
-   - **Functional**: Automatically transitions after 1.8s or tap anywhere to enter immediately.
-
-2. **Login / Get Started Screen** (`OnboardingViews.swift`)
-   - Dark top section with brand title + curved light periwinkle/lavender bottom sheet.
-   - **Functional Buttons**:
-     - `Continue with Apple`: Authenticates with haptic feedback & navigates to onboarding.
-     - `Continue with Google`: Authenticates with Google branding & navigates to onboarding.
-     - `Continue with Email`: Opens an interactive email & password input sheet.
-     - `Terms of Service` & `Privacy Policy`: Open interactive readable modal sheets.
-
-3. **Onboarding Info 1: "Small steps, stronger speech"** (`OnboardingViews.swift`)
-   - Page dots indicator (Step 1 active).
-   - Dynamic headline with purple accent gradient text.
-   - Uses uploaded image (`OnboardingHero1.png`).
-   - **Functional**: "Begin" button advances to Onboarding Step 2.
-
-4. **Onboarding Info 2: "Support on your schedule"** (`OnboardingViews.swift`)
-   - Page dots indicator (Step 2 active).
-   - Speech coach video call card illustration with quote bubble (`OnboardingHero2.png`).
-   - **Functional**:
-     - Circular back button `<` returns to Step 1.
-     - "Continue" button advances to Challenging Sounds screen.
-
-5. **Challenging Sounds** (`OnboardingViews.swift`)
-   - Circular back button `<` to return to previous step.
-   - White card container with question: *"What are the sounds you stutter on?"*
-   - Options: `P, B`, `T, D`, `K, G`, and `Something else` (reveals smooth custom sound input field).
-   - **Functional**: "Continue" button advances to **Explore Activities**.
-
-6. **Explore Activities** (`OnboardingViews.swift`)
-   - Circular back button `<` returns to Challenging Sounds.
-   - Title: *"Explore activities designed for your stutter"*
-   - 4 activity cards using uploaded images:
-     - **Prolonged Speech**: *"Learn smooth pacing with prolonged speech and continuous airflow exercises"*
-     - **Picture Description**: *"Build spontaneous fluency with picture description"*
-     - **Dial Scene**: *"Simulate phone calls using dial scene to build conversational confidence"*
-     - **Mirror Narration**: *"Monitor your physical tension during narration with mirror exercises"*
-   - **Functional**: "Continue" button navigates to **Home / Welcome**.
-
-7. **Home / Welcome Dashboard** (`HomeDashboardView.swift`)
-   - Title: *"Welcome"*
-   - **Daily Goal Banner**: Uses uploaded `ClockIllustration.png` with *"Practice for 10 minutes"* goal.
-   - **Exercises Section**:
-     - `Prolonged Speech` (Unlocked, chevron `>`): Tapping navigates to **Prolonged Speech Intro**.
-     - `Picture Description`, `Dial Scene`, `Narration` (Locked with blue lock badge): Tapping displays unlock requirement alerts.
-   - **Practice Section**:
-     - `Beat Buddy` (Locked with blue lock badge).
-   - **Floating Tab Bar**: Interactive Home, Insights, and Profile tabs.
-
-8. **Prolonged Speech Intro** (`ProlongedSpeechIntroView.swift`)
-   - Circular back button `<` returns to Home.
-   - Title: *"Let's start with Prolonged Speech"*
-   - Subtitle: *"Learn to gently stretch sounds and connect words smoothly. This technique can help reduce speech tension and improve fluency with practice"*
-   - Hero Illustration: Uses uploaded `ProlongedSpeechHero.png`.
-   - **Functional**: "Continue" button navigates to **Difficulty Selection**.
-
-9. **Prolonged Speech Difficulty Selection** (`ProlongedSpeechDifficultyView.swift`)
-   - Circular back button `<` returns to Prolonged Speech Intro.
-   - Title: *"Prolonged Speech"*
-   - Subtitle: *"Practice stretching sounds for smoother,more fluent speech."*
-   - Cards:
-     - `Easy` (Unlocked): Tapping navigates directly to the **Prolonged Easy Level** practice screen.
-     - `Medium` (Locked with blue lock badge).
-     - `Hard` (Locked with blue lock badge).
-
-10. **Prolonged Easy Practice** (`ProlongedPracticeView.swift`) *(New "prolonged easy level")*
-    - Circular back button `<` returns to Difficulty Selection.
-    - Title: *"Easy"*
-    - Subtitle: *"Stretch the sounds gently as you speak, keeping each word slow, and relaxed"*
-    - **Word Card**: Soft pill container with bold blue text: **“Wattttter...”** and 3-dot indicator.
-    - **Concentric Mic Button**: Outer periwinkle ring + inner dark circle with pulsing soundwave animation.
-    - **Functional**: "Finish" button navigates to **Analysis**.
-
-11. **Analysis & Word Selection** (`ProlongedPracticeView.swift`) *(New "pro res")*
-    - Title: *"Analysis"*
-    - **Score**: *"YOU SCORED 86%"*
-    - Subtitle: *"Choose the words to practice them using Beat Buddy"*
-    - **Segmented Control**: *"Blocks"* / *"Repetition"*
-    - **2-Column Word Grid**: Selectable pills for `Water`, `University`, `Breaking`, `Computer`, `Scale`, and `laptop`.
-    - **Functional**: "Done" button returns to **Home Dashboard**.
+**Stamerlee** is an iOS speech-fluency practice app built with **SwiftUI** and backed by a local **FastAPI** ML/speech service (`stutter_api`). It combines on-device Apple Intelligence (`FoundationModels`), speech recognition (`Speech`), and computer vision (`Vision`) with neural stuttering detection, forced alignment, and Kokoro ONNX text-to-speech.
 
 ---
 
-## 🛠 Consolidated Project Structure
+## Core Exercises & Features
 
+### 1. Prolonged Speech
+- **Files**: `ProlongedSpeechIntroView.swift`, `ProlongedSpeechDifficultyView.swift`, `ProlongedPracticeView.swift`
+- **How it works**: Displays front-stretched prompts (e.g. `Ssssweet`) across **Words**, **Sentences**, and **Paragraphs** difficulties with live letter highlighting as you speak.
+- **Verification**: Sends each recording to `POST /align-prolonged` (`WAV2VEC2_ASR_BASE_960H` forced alignment) to check gentle onset/vowel prolongation. Includes a **Skip Word** option after 4 failed attempts.
+- **Scoring (`0.0 – 10.0`)**: Awards `max(0.55, 1.0 - 0.15 * fails)` per completed prompt (0 for skipped), averaged and scaled to 10 (`0.0` if no words are spoken).
+
+### 2. Daily Challenge (60s Fluency Lap)
+- **Files**: `FluencyLapIntroView.swift`, `FluencyLapPracticeView.swift`
+- **How it works**: A 60-second sprint over dynamically fetched random words. Tap the mic to speak each word—`SFSpeechRecognizer` detects the word in real time and automatically closes the mic and advances to the next word.
+- **Scoring (`WORDS`)**: Counts actual matched words spoken (`0` if none) and tracks your personal best.
+
+### 3. Picture Description
+- **Files**: `PictureDescriptionIntroView.swift`, `PictureDescriptionEasyView.swift`
+- **How it works**: Fetches real-world scenes from the **Unsplash API** (requires `UNSPLASH_ACCESS_KEY` in `Stamerlee/.env`), analyzes the image with Apple `Vision` + `FoundationModels` (`LanguageModelSession`) to ask 3 concise follow-up questions, shows live speech captions, and auto-advances when you close the mic.
+- **Analysis & Scoring (`0.0 – 10.0`)**: Sends your recorded responses to `POST /analyze`, adds detected stuttered words to **Beat Buddy**, and computes a fluency score from `1 - (stutteredWords / totalWordsSpoken)` (`0.0` if no speech is detected).
+
+### 4. Beat Buddy
+- **Files**: `BeatBuddyViews.swift`
+- **How it works**: Metronome-paced word and syllable practice with an interactive arc BPM dial (`60–180 BPM`), sound (`pop.mp3`) and haptic cues, and swipe navigation.
+- **Smart Word Queue**: Prioritizes your detected stuttered/skipped words first and fills to at least 10 items with similar-sounding words. For short pronouns, helping verbs, and articles (`I`, `He`, `She`, `They`, `Is`, `Are`, `The`, etc.), `LanguageModelSession` generates short, grammatically natural 3–4 word practice sentences (e.g. `"He is a boy."`).
+
+### 5. Dial Scene
+- **Files**: `DialSceneView.swift`
+- **How it works**: Realistic phone-call roleplay (`Ordering at a Café`, `Ordering at a Restaurant`, `Checking into a Hotel`, `At a Hair Salon`, `At a Grocery Store`) powered by `LanguageModelSession`.
+- **Voice & Ambience**:
+  - Uses **Kokoro ONNX** (`POST /tts`) for natural caller speech (with `AVSpeechSynthesizer` fallback if offline), syncing text bubbles with audio playback.
+  - Fetches lightweight scenario-matched `.mp3` background ambience from the public **Internet Archive** audio API and ducks it while your mic is active.
+- **Analysis & Scoring (`0.0 – 10.0`)**: Analyzes your recorded turns via `POST /analyze` (`0.0` if no speech is detected).
+
+### 6. Mirror Narration
+- **Files**: `NarrationIntroView.swift`, `NarrationPracticeView.swift`
+- **How it works**: Live front-camera mirror view with relatable, difficulty-scaled prompts generated by `LanguageModelSession`, plus `POST /analyze` stutter detection and `0.0–10.0` fluency scoring.
+
+### 7. Dashboard, Walkthrough & Persistence
+- **Files**: `HomeDashboardView.swift`, `ExerciseProgressDetailView.swift`, `ProfileView.swift`, `AppScreen.swift`
+- **Persistence**: Saves streaks, latest scores, score history, exercise unlocks, `detectedStutterWords`, generated practice sentences, and Daily Challenge bests to `UserDefaults` (`Account -> Delete Account` resets all saved state back to onboarding).
+- **Walkthrough**: Step-by-step TipKit guidance across the exercise progression.
+
+---
+
+## Backend (`Stamerlee/stutter_api`)
+
+A local **FastAPI** server providing stutter classification, forced alignment, and Kokoro TTS.
+
+### Endpoints
+- `GET /health` — Server and model status check.
+- `POST /analyze` — Decodes `.wav`/`.m4a`/`.mp3`/`.ogg`/`.opus`/`.aac`/`.flac` via `ffmpeg`, runs Silero VAD (falling back to full audio if empty) + `Wav2Vec2` stutter classifier (`best.pt`) + `faster-whisper` ASR alignment, and returns stutter events, timestamps, and affected words.
+- `POST /align-prolonged` — Force-aligns uploaded audio against `target_text` using `torchaudio`'s `WAV2VEC2_ASR_BASE_960H` to verify vowel/onset prolongation.
+- `POST /tts` — Synthesizes natural WAV audio using `kokoro-onnx` (`kokoro-v1.0.onnx` + `voices-v1.0.bin`).
+
+### Auto-Downloaded Models
+Anyone cloning the repository does **not** need to manually download model weights:
+- **`best.pt`**: Auto-downloaded from Hugging Face (`aagamkjaain/stamerlee-stutter-detector`) on first startup.
+- **`WAV2VEC2_ASR_BASE_960H`**: Auto-downloaded by `torchaudio` on first startup.
+- **`kokoro-v1.0.onnx` & `voices-v1.0.bin`**: Auto-downloaded from the `kokoro-onnx` v1.0 release on first startup.
+
+---
+
+## Getting Started
+
+### Prerequisites
+- macOS with **Xcode** (iOS 17+ deployment target; `FoundationModels` features require iOS 26+ / Apple Intelligence)
+- **Python 3** (3.11+ recommended)
+- **ffmpeg** (`brew install ffmpeg`)
+
+### 1. Start the Backend Server
+From the repository root:
+```bash
+./Stamerlee/stutter_api/start.sh
 ```
-├── Stamerlee.xcodeproj/                # Xcode Project (Double-click to open in Xcode)
+This script creates `Stamerlee/stutter_api/.venv`, installs `requirements.txt`, downloads any missing model checkpoints, and starts `uvicorn` on `http://0.0.0.0:8000`.
+
+### 2. Optional: Configure Unsplash for Picture Description
+Create `Stamerlee/.env` with your Unsplash API access key (copied into the app bundle during Xcode's `Copy .env to Bundle` build phase):
+```env
+UNSPLASH_ACCESS_KEY=your_unsplash_access_key_here
+```
+
+### 3. Run the iOS App
+1. Open `Stamerlee.xcodeproj` in Xcode.
+2. Select an iOS Simulator (e.g. iPhone 16) — the app connects to `http://127.0.0.1:8000` by default.
+3. Press **Cmd + R** to build and run.
+
+---
+
+## Project Structure
+
+```text
+├── Stamerlee.xcodeproj/
 └── Stamerlee/
-    ├── StamerleeApp.swift              # Modern @main entry point
-    ├── ContentView.swift               # Root navigation host with slide transitions
-    ├── ColorTheme.swift                # Design system color tokens
-    ├── AppScreen.swift                 # @Observable state manager
-    ├── Components.swift                # Reusable buttons, cards, tab bar, indicators
-    ├── Illustrations.swift             # Safe asset loaders with local fallbacks
-    ├── OnboardingViews.swift           # Consolidated onboarding screens (Launch, Login, Info1, Info2, Sounds, Explore)
-    ├── HomeDashboardView.swift         # Home / Welcome dashboard
-    ├── ProlongedSpeechIntroView.swift  # Prolonged Speech Intro
-    ├── ProlongedSpeechDifficultyView.swift # Difficulty selection
-    └── ProlongedPracticeView.swift     # Prolonged Easy Level ("Wattttter...") & Analysis ("86%")
+    ├── StamerleeApp.swift                 # @main entry point
+    ├── ContentView.swift                  # Root navigation host, transitions & quick exercise picker
+    ├── AppScreen.swift                    # AppState, UserDefaults persistence, StutterDetectorClient & audio helpers
+    ├── ColorTheme.swift                   # Theme color tokens
+    ├── Components.swift                   # Shared buttons, cards, mic control, analysis skeleton
+    ├── Illustrations.swift                # Asset helpers
+    ├── ConfettiSwiftUI.swift              # Celebration confetti effect
+    ├── LaunchView.swift                   # Launch & Welcome screens
+    ├── OnboardingViews.swift              # Login, Name Input, Onboarding & Explore Activities
+    ├── HomeDashboardView.swift            # Home dashboard, streaks, TipKit walkthrough & exercise cards
+    ├── ProfileView.swift                  # Profile, avatar, reminders & account reset
+    ├── ExerciseProgressDetailView.swift   # Per-exercise score history & progress charts
+    ├── ProlongedSpeechIntroView.swift     # Prolonged Speech intro & demo
+    ├── ProlongedSpeechDifficultyView.swift# Difficulty picker (Words / Sentences / Paragraphs)
+    ├── ProlongedPracticeView.swift        # Prolonged Speech practice & analysis
+    ├── FluencyLapIntroView.swift          # Daily Challenge intro & countdown
+    ├── FluencyLapPracticeView.swift       # Daily Challenge 60s lap & SpeakPracticeScreen
+    ├── PictureDescriptionIntroView.swift  # Picture Description intro & demo
+    ├── PictureDescriptionEasyView.swift   # Unsplash + Vision/LLM picture description & analysis
+    ├── DialSceneView.swift                # Dial Scene intro, Kokoro TTS, Archive.org ambience & call view
+    ├── NarrationIntroView.swift           # Mirror Narration intro & demo
+    ├── NarrationPracticeView.swift        # Mirror Narration camera view & analysis
+    ├── BeatBuddyViews.swift               # Beat Buddy intro, BPM dial & metronome practice
+    └── stutter_api/
+        ├── start.sh                       # One-command venv setup & server launcher
+        ├── api.py                         # FastAPI routes (/health, /analyze, /align-prolonged, /tts)
+        ├── detect.py                      # Silero VAD + Wav2Vec2 classifier + Whisper alignment pipeline
+        ├── aligner.py                     # Wav2Vec2 forced alignment for prolonged speech
+        ├── tts.py                         # Kokoro ONNX TTS & checkpoint auto-downloader
+        ├── config.yaml                    # Inference, VAD & ASR configuration
+        ├── requirements.txt               # Python dependencies
+        └── src/                           # Model, config, audio, and inference modules
 ```
-
----
-
-## 🚀 How to Run
-
-1. Open [Stamerlee.xcodeproj](file:///Users/user89/Documents/bitch/Stamerlee.xcodeproj) in Xcode.
-2. Select any iPhone simulator (e.g. iPhone 15 / 16) or a connected iPhone.
-3. Press **Cmd + R** to run.
-4. **Quick Screen Jump**: **Double-tap anywhere with two fingers** to toggle the screen switcher bar and jump straight to any screen!
