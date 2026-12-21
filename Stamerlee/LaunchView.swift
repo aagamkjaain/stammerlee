@@ -169,13 +169,13 @@ public struct WelcomeView: View {
     @ViewBuilder
     private func starsLayer(w: CGFloat, h: CGFloat) -> some View {
         ZStack {
-            WelcomeTwinklingStarView(assetName: "Sparkle", size: 28, delay: 0.0, duration: 1.1)
+            TwinklingStarView(assetName: "Sparkle", size: 28, delay: 0.0, duration: 1.1)
                 .position(x: w * 0.32, y: h * 0.07)
 
-            WelcomeTwinklingStarView(assetName: "Floating mote", size: 10, delay: 0.2, duration: 0.95)
+            TwinklingStarView(assetName: "Floating mote", size: 10, delay: 0.2, duration: 0.95)
                 .position(x: w * 0.18, y: h * 0.58)
 
-            WelcomeTwinklingStarView(assetName: "Sparkle-2", size: 26, delay: 0.6, duration: 1.2)
+            TwinklingStarView(assetName: "Sparkle-2", size: 26, delay: 0.6, duration: 1.2)
                 .position(x: w * 0.84, y: h * 0.62)
         }
         .allowsHitTesting(false)
@@ -190,46 +190,6 @@ public struct WelcomeView: View {
         } else {
             Image(name)
                 .resizable()
-        }
-    }
-}
-
-// MARK: - Natural Star Twinkle Component (Welcome)
-private struct WelcomeTwinklingStarView: View {
-    let assetName: String
-    let size: CGFloat
-    let delay: Double
-    let duration: Double
-
-    @State private var isTwinkling = false
-
-    var body: some View {
-        Group {
-            if let uiImage = UIImage(named: assetName) ?? UIImage(contentsOfFile: Bundle.main.path(forResource: assetName, ofType: "png") ?? "") {
-                Image(uiImage: uiImage)
-                    .resizable()
-            } else {
-                Image(assetName)
-                    .resizable()
-            }
-        }
-        .scaledToFit()
-        .frame(width: size, height: size)
-        .scaleEffect(isTwinkling ? 1.18 : 0.75)
-        .opacity(isTwinkling ? 1.0 : 0.36)
-        .shadow(
-            color: Color(red: 255 / 255, green: 225 / 255, blue: 120 / 255).opacity(isTwinkling ? 0.85 : 0.12),
-            radius: isTwinkling ? 7 : 1
-        )
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                withAnimation(
-                    .easeInOut(duration: duration)
-                        .repeatForever(autoreverses: true)
-                ) {
-                    isTwinkling = true
-                }
-            }
         }
     }
 }

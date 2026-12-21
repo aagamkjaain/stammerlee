@@ -245,7 +245,6 @@ public struct FluencyLapIntroView: View {
 
     private func redirectToFluencyLap() {
         state.hasCompletedFluencyLapIntro = true
-        state.fluencyLapWordCount = 20
         state.navigate(to: .fluencyLapPractice, forward: true)
     }
 }
