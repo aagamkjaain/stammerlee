@@ -283,7 +283,7 @@ private struct QuickExercisePickerSheet: View {
                 }
 
                 Section("Exercises") {
-                    pickerRow("Daily Challenge (Fluency Lap)", icon: "stopwatch.fill", color: .purple) {
+                    pickerRow("Daily Challenge", icon: "stopwatch.fill", color: .purple) {
                         state.navigate(to: .fluencyLapPractice)
                     }
                     pickerRow("Prolonged Speech · Words", icon: "waveform", color: .indigo) {

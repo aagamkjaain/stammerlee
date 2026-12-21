@@ -189,6 +189,7 @@ private struct FluencyLapHandsFreeView: View {
     @State private var hasStartedTimer = false
     @State private var liveHeardText: String = ""
     @State private var statusMessage: String?
+    @State private var isChecking = false
 
     init(
         words: [String],
@@ -245,7 +246,17 @@ private struct FluencyLapHandsFreeView: View {
                             .foregroundStyle(Color(red: 205 / 255, green: 200 / 255, blue: 235 / 255))
                     }
 
-                    if isListening && !liveHeardText.isEmpty {
+                    if isChecking {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .scaleEffect(0.85)
+                                .tint(.white)
+                            Text("Checking...")
+                                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .padding(.top, 4)
+                    } else if isListening && !liveHeardText.isEmpty {
                         Text("Heard: \"\(liveHeardText)\"")
                             .font(.system(size: 13.5, weight: .medium, design: .rounded))
                             .foregroundStyle(.white.opacity(0.85))
@@ -261,12 +272,12 @@ private struct FluencyLapHandsFreeView: View {
 
                 Spacer(minLength: 24)
 
-                UniversalMicrophoneButton(isListening: isListening, disabled: false) {
+                UniversalMicrophoneButton(isListening: isListening, disabled: isChecking) {
                     toggleMic()
                 }
                 .padding(.bottom, 12)
 
-                Text(isListening ? "Listening... speak the word" : (wordsCompleted == 0 ? "Tap mic to speak the first word" : "Tap mic to speak the next word"))
+                Text(isChecking ? "Checking your word..." : (isListening ? "Listening... speak the word" : (wordsCompleted == 0 ? "Tap mic to speak the first word" : "Tap mic to speak the next word")))
                     .font(.system(size: 13.5, weight: .regular, design: .rounded))
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.bottom, 16)
@@ -300,7 +311,7 @@ private struct FluencyLapHandsFreeView: View {
 
                 Spacer()
 
-                Text("60s Fluency Lap")
+                Text("60s Daily Challenge")
                     .font(.system(size: 12.5, weight: .medium, design: .rounded))
                     .foregroundStyle(Color(red: 194 / 255, green: 192 / 255, blue: 218 / 255))
             }
@@ -379,7 +390,12 @@ private struct FluencyLapHandsFreeView: View {
                 )
             } catch {
                 isListening = false
-                statusMessage = "Enable Microphone & Speech Recognition in Settings."
+                let nsError = error as NSError
+                if nsError.domain == "ContinuousWordDetector" && nsError.code == 1 {
+                    statusMessage = "Enable Microphone & Speech Recognition in Settings."
+                } else {
+                    statusMessage = "Mic error: \(error.localizedDescription)"
+                }
             }
         }
     }
@@ -393,6 +409,7 @@ private struct FluencyLapHandsFreeView: View {
     private func stopAndFallbackCheck() {
         guard isListening else { return }
         isListening = false
+        isChecking = true
         let targetWord = currentWord
         let heardSnapshot = liveHeardText.trimmingCharacters(in: .whitespacesAndNewlines)
         let recordedURL = detector.stop(deleteRecording: false)
@@ -400,6 +417,7 @@ private struct FluencyLapHandsFreeView: View {
 
         Task { @MainActor in
             defer {
+                isChecking = false
                 if let recordedURL {
                     try? FileManager.default.removeItem(at: recordedURL)
                 }
@@ -560,14 +578,14 @@ private final class ContinuousWordDetector {
         }
 
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP])
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers])
+        try session.setActive(true)
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw NSError(domain: "ContinuousWordDetector", code: 4)
+            throw NSError(domain: "ContinuousWordDetector", code: 4, userInfo: [NSLocalizedDescriptionKey: "Microphone audio format is unavailable."])
         }
 
         let url = FileManager.default.temporaryDirectory
@@ -581,34 +599,6 @@ private final class ContinuousWordDetector {
         self.recognitionRequest = request
         self.audioEngine = engine
         self.isRunning = true
-
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, weak request, weak audioFile] buffer, _ in
-            guard let self else { return }
-            request?.append(buffer)
-            try? audioFile?.write(from: buffer)
-
-            if let channelData = buffer.floatChannelData?[0] {
-                let frameLength = Int(buffer.frameLength)
-                if frameLength > 0 {
-                    var sum: Float = 0
-                    for i in 0..<frameLength {
-                        let s = channelData[i]
-                        sum += s * s
-                    }
-                    let rms = sqrt(sum / Float(frameLength))
-                    let db = 20 * log10(max(rms, 1e-6))
-                    if db > -45.0 {
-                        Task { @MainActor [weak self] in
-                            self?.hasDetectedSpeech = true
-                            self?.lastSpeechTime = Date()
-                        }
-                    }
-                }
-            }
-        }
-
-        engine.prepare()
-        try engine.start()
 
         if let speechRecognizer {
             recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -632,22 +622,51 @@ private final class ContinuousWordDetector {
             }
         }
 
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, weak request, weak audioFile] buffer, _ in
+            guard let self else { return }
+            try? audioFile?.write(from: buffer)
+            request?.append(buffer)
+
+            if let channelData = buffer.floatChannelData?[0] {
+                let frameLength = Int(buffer.frameLength)
+                if frameLength > 0 {
+                    var sum: Float = 0
+                    for i in 0..<frameLength {
+                        let s = channelData[i]
+                        sum += s * s
+                    }
+                    let rms = sqrt(sum / Float(frameLength))
+                    let db = 20 * log10(max(rms, 1e-6))
+                    if db > -55.0 {
+                        Task { @MainActor [weak self] in
+                            self?.hasDetectedSpeech = true
+                            self?.lastSpeechTime = Date()
+                        }
+                    }
+                }
+            }
+        }
+
+        engine.prepare()
+        try engine.start()
+
         startVADFlushMonitor()
     }
 
     private func startVADFlushMonitor() {
         vadFlushTask?.cancel()
+        let startedAt = Date()
         vadFlushTask = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled, self.isRunning {
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled, self.isRunning else { break }
-                if self.hasDetectedSpeech,
-                   Date().timeIntervalSince(self.lastSpeechTime) >= 0.85 {
+                let silenceElapsed = Date().timeIntervalSince(self.lastSpeechTime)
+                let totalElapsed = Date().timeIntervalSince(startedAt)
+                if (self.hasDetectedSpeech && silenceElapsed >= 0.85) || totalElapsed >= 6.0 {
                     self.hasDetectedSpeech = false
                     self.recognitionRequest?.endAudio()
-                    if self.speechRecognizer == nil {
-                        self.onNoMatchFlush?()
-                    }
+                    self.onNoMatchFlush?()
+                    break
                 }
             }
         }
@@ -1085,7 +1104,7 @@ public struct SpeakPracticeScreen: View {
 
                 Spacer()
 
-                Text("60s Fluency Lap")
+                Text("60s Daily Challenge")
                     .font(.system(size: 12.5, weight: .medium, design: .rounded))
                     .foregroundStyle(Color(red: 194 / 255, green: 192 / 255, blue: 218 / 255))
             }
