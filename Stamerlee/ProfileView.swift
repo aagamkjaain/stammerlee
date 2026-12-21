@@ -586,22 +586,22 @@ public struct ProfileView: View {
             ExerciseHighScoreItem(
                 type: .prolongedSpeech,
                 displayTitle: "Prolonged\nSpeech",
-                score: state.prolongedEasyScore ?? 7.9
+                score: state.currentWeekAverageScore(for: .prolongedSpeech) ?? state.lastScore(for: .prolongedSpeech) ?? state.prolongedEasyScore ?? 0.0
             ),
             ExerciseHighScoreItem(
                 type: .pictureDescription,
                 displayTitle: "Picture\nDescription",
-                score: 8.8
+                score: state.currentWeekAverageScore(for: .pictureDescription) ?? state.lastScore(for: .pictureDescription) ?? 0.0
             ),
             ExerciseHighScoreItem(
                 type: .dialScene,
                 displayTitle: "Dial\nScene",
-                score: 6.3
+                score: state.currentWeekAverageScore(for: .dialScene) ?? state.lastScore(for: .dialScene) ?? 0.0
             ),
             ExerciseHighScoreItem(
                 type: .narration,
                 displayTitle: "Narration",
-                score: 7.2
+                score: state.currentWeekAverageScore(for: .narration) ?? state.lastScore(for: .narration) ?? 0.0
             )
         ]
     }
@@ -609,13 +609,13 @@ public struct ProfileView: View {
     private func isExercisePerformed(_ type: ExerciseDetailType) -> Bool {
         switch type {
         case .prolongedSpeech:
-            return true
+            return state.lastScore(for: .prolongedSpeech) != nil || state.prolongedEasyScore != nil || !state.completedProlongedDifficulties.isEmpty || state.hasAttemptedProlongedEasy
         case .pictureDescription:
-            return state.hasCompletedPictureDescription || !state.completedPictureDescriptionDifficulties.isEmpty || state.hasAttemptedPictureDescription
+            return state.lastScore(for: .pictureDescription) != nil || state.hasCompletedPictureDescription || !state.completedPictureDescriptionDifficulties.isEmpty || state.hasAttemptedPictureDescription
         case .dialScene:
-            return state.hasCompletedDialScene || state.hasAttemptedDialScene
+            return state.lastScore(for: .dialScene) != nil || state.hasCompletedDialScene || state.hasAttemptedDialScene
         case .narration:
-            return !state.completedNarrationDifficulties.isEmpty
+            return state.lastScore(for: .narration) != nil || !state.completedNarrationDifficulties.isEmpty
         }
     }
 
@@ -625,7 +625,7 @@ public struct ProfileView: View {
                 Text("Summary")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Based on your last attempt, here's your score for words spoken without stuttering.")
+                Text("Weekly average score for words spoken without stuttering.")
                     .font(.system(size: 13.5, weight: .regular, design: .rounded))
                     .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
                     .fixedSize(horizontal: false, vertical: true)
