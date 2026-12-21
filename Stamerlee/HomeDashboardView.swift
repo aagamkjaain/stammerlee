@@ -12,6 +12,7 @@ public struct HomeDashboardView: View {
     @State private var lockedAlertTitle: String = "Exercise Locked"
     @State private var lockedAlertMessage: String = ""
     @State private var cardsAppeared: Bool = true
+    @State private var scrollOverscroll: CGFloat = 0
     private let exercisesTip = ExercisesWalkthroughTip()
     private let dailyChallengeTip = DailyChallengeWalkthroughTip()
     private let pictureDescriptionTip = PictureDescriptionWalkthroughTip()
@@ -38,8 +39,10 @@ public struct HomeDashboardView: View {
                 .ignoresSafeArea()
             
             VStack(alignment: .leading, spacing: 0) {
-                // Top Header Banner
+                // Top Header Banner (stretches elastically on overscroll)
                 headerImageView
+                    .scaleEffect(1.0 + max(0, scrollOverscroll) / 220.0, anchor: .top)
+                    .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.82), value: scrollOverscroll)
 
                 // Header Bar
                 HStack {
@@ -67,11 +70,21 @@ public struct HomeDashboardView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, -48)
                 .padding(.bottom, 10)
+                .offset(y: max(0, scrollOverscroll) * 0.28)
+                .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.82), value: scrollOverscroll)
 
                 // Scrollable Body Content
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
+                            Color.clear
+                                .frame(height: 0)
+                                .onGeometryChange(for: CGFloat.self) { proxy in
+                                    proxy.frame(in: .named("homeScroll")).minY
+                                } action: { minY in
+                                    scrollOverscroll = max(0, minY)
+                                }
+
                             // Fluency Lap Card
                             fluencyLapCard
                                 .id("dailyChallengeSection")
@@ -234,6 +247,7 @@ public struct HomeDashboardView: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
+                .coordinateSpace(name: "homeScroll")
                 .zIndex(20)
                 .onAppear {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
