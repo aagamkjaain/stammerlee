@@ -31,6 +31,7 @@ public struct PictureDescriptionEasyView: View {
 
     public init(state: AppState) {
         self.state = state
+        _payload = State(initialValue: state.prefetchedPictureDescription)
     }
 
     public var body: some View {
@@ -74,19 +75,17 @@ public struct PictureDescriptionEasyView: View {
                             currentQuestionIndex = max(0, currentQuestionIndex - 1)
                         }
                     } label: {
-                        HStack(spacing: 5) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.white.opacity(0.14))
+                                .frame(width: 38, height: 38)
+
                             Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text("Retry")
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
                         }
-                        .foregroundStyle(.white.opacity(0.9))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Color.white.opacity(0.14))
-                        .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.haptic)
                     .accessibilityLabel("Retry previous question")
                 }
             }
@@ -120,25 +119,10 @@ public struct PictureDescriptionEasyView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 24)
-                    .padding(.top, 16)
+                    .padding(.top, 28)
             }
 
-            Spacer(minLength: 10)
-
-            if isListening || !liveTranscript.isEmpty {
-                Text(liveTranscript.isEmpty ? "Listening..." : "\"\(liveTranscript)\"")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color.white.opacity(0.1))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 10)
-            }
+            Spacer(minLength: 16)
 
             PulsingMicrophoneButton(isListening: $isListening) {
                 toggleRecording()
