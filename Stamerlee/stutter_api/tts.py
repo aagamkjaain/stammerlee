@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import shutil
+import urllib.request
 from pathlib import Path
 from typing import Optional
 
@@ -16,19 +18,33 @@ except ImportError:
 _CHECKPOINTS_DIR = Path(__file__).resolve().parent / "checkpoints"
 _MODEL_PATH = _CHECKPOINTS_DIR / "kokoro-v1.0.onnx"
 _VOICES_PATH = _CHECKPOINTS_DIR / "voices-v1.0.bin"
+_KOKORO_MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
+_KOKORO_VOICES_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
 
 _kokoro_instance: Optional["Kokoro"] = None
+
+
+def _download_if_missing(target: Path, url: str) -> None:
+    if target.exists() and target.stat().st_size > 0:
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_suffix(target.suffix + ".tmp")
+    with urllib.request.urlopen(url, timeout=300) as resp, open(tmp_path, "wb") as out:
+        shutil.copyfileobj(resp, out)
+    tmp_path.replace(target)
+
+
+def ensure_kokoro_checkpoints() -> None:
+    """Download Kokoro ONNX model and voice pack if missing locally."""
+    _download_if_missing(_MODEL_PATH, _KOKORO_MODEL_URL)
+    _download_if_missing(_VOICES_PATH, _KOKORO_VOICES_URL)
 
 
 def _get_kokoro() -> "Kokoro":
     global _kokoro_instance
     if Kokoro is None:
         raise RuntimeError("kokoro-onnx is not installed. Run: pip install kokoro-onnx soundfile")
-    if not _MODEL_PATH.exists() or not _VOICES_PATH.exists():
-        raise FileNotFoundError(
-            f"Kokoro checkpoints missing in {_CHECKPOINTS_DIR} "
-            "(expected kokoro-v1.0.onnx and voices-v1.0.bin)."
-        )
+    ensure_kokoro_checkpoints()
     if _kokoro_instance is None:
         _kokoro_instance = Kokoro(str(_MODEL_PATH), str(_VOICES_PATH))
     return _kokoro_instance

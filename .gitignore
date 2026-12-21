@@ -13,3 +13,4 @@ Stamerlee/stutter_api/checkpoints/*.pt
 __pycache__/
 Stamerlee/stutter_api/checkpoints/*.onnx
 Stamerlee/stutter_api/checkpoints/*.bin
+.venv/

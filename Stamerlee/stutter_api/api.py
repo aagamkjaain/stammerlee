@@ -18,7 +18,7 @@ import uvicorn
 from aligner import align_prolonged_speech, load_aligner_resources
 from detect import load_pipeline_resources, run_detection_pipeline
 from src.config import load_config
-from tts import synthesize_wav_bytes
+from tts import ensure_kokoro_checkpoints, synthesize_wav_bytes
 
 DEFAULT_MODEL_PATH = os.getenv("STUTTER_MODEL_PATH", "checkpoints/best.pt")
 DEFAULT_MODEL_URL = os.getenv(
@@ -46,6 +46,7 @@ async def lifespan(_app: FastAPI):
     """Preload classifier, thresholds, and ASR backend once at startup."""
     if os.getenv("STUTTER_SKIP_PRELOAD", "0") != "1":
         ensure_model_checkpoint(DEFAULT_MODEL_PATH)
+        ensure_kokoro_checkpoints()
         load_pipeline_resources(DEFAULT_MODEL_PATH, DEFAULT_CONFIG_PATH)
         load_aligner_resources()
     yield
