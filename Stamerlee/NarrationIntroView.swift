@@ -520,11 +520,10 @@ public struct NarrationIntroView: View {
                 _ = try await audioRecorder.startRecording()
                 var hasDetectedSpeech = false
                 var silentTicks = 0
-                let maxTicks = 300 // wait up to 30s for the user to speak
 
-                for _ in 0..<maxTicks {
+                while !Task.isCancelled && step == .practice && isListening {
                     try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled, step == .practice else { return }
+                    guard !Task.isCancelled, step == .practice, isListening else { return }
                     if let db = audioRecorder.averagePowerDecibels() {
                         if db > -38.0 {
                             hasDetectedSpeech = true
@@ -541,7 +540,9 @@ public struct NarrationIntroView: View {
                     try? FileManager.default.removeItem(at: url)
                 }
             } catch {
-                try? await Task.sleep(for: .seconds(3))
+                isListening = false
+                pulseMic = false
+                return
             }
 
             guard !Task.isCancelled, step == .practice else { return }

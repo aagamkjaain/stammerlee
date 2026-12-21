@@ -46,6 +46,7 @@ public struct ProfileView: View {
     @FocusState private var isNameFieldFocused: Bool
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var didAppearContent = false
+    @State private var scrollOverscroll: CGFloat = 0
 
     // Alerts and sheets
     @State private var showLogoutConfirmation = false
@@ -75,9 +76,19 @@ public struct ProfileView: View {
 
             headerImageView
                 .ignoresSafeArea(edges: .top)
+                .scaleEffect(1.0 + max(0, scrollOverscroll) / 220.0, anchor: .top)
+                .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.82), value: scrollOverscroll)
 
             ScrollView {
                 VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: 0)
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.frame(in: .named("profileScroll")).minY
+                        } action: { minY in
+                            scrollOverscroll = max(0, minY)
+                        }
+
                     profileHeader
 
                     VStack(alignment: .leading, spacing: 22) {
@@ -99,6 +110,7 @@ public struct ProfileView: View {
                 }
             }
             .scrollIndicators(.hidden)
+            .coordinateSpace(name: "profileScroll")
         }
         .preferredColorScheme(.dark)
         .onAppear {
@@ -815,6 +827,7 @@ private struct LegalDocumentSheet: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+            .coordinateSpace(name: "profileScroll")
             }
         }
         .presentationBackground(StamerleeTheme.backgroundDark)

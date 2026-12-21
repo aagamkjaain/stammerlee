@@ -35,7 +35,6 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     public var isBotSpeaking: Bool = false
     public var isVoiceOutputEnabled: Bool = true
     public var userTurnCount: Int = 0
-    public var practicedWords: [String] = []
     public var statusHint: String = "Tap the mic and speak naturally"
 
     public private(set) var currentScenario: String = "Ordering at a Café"
@@ -94,7 +93,6 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         messages.removeAll()
         liveTranscript = ""
         userTurnCount = 0
-        practicedWords.removeAll()
         isBotThinking = false
         statusHint = "Tap the mic and speak naturally"
 
@@ -286,7 +284,6 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
             messages.append(DialChatMessage(speaker: "You", text: userText, isUser: true))
             userTurnCount += 1
         }
-        recordPracticedWords(from: userText)
 
         withAnimation(.easeInOut(duration: 0.2)) {
             isBotThinking = true
@@ -616,18 +613,6 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor in
             self.isBotSpeaking = false
-        }
-    }
-
-    private func recordPracticedWords(from text: String) {
-        let words = text
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { $0.count >= 3 }
-            .map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }
-
-        for word in words where !practicedWords.contains(word) {
-            practicedWords.append(word)
         }
     }
 
@@ -1478,7 +1463,6 @@ public struct DialSceneView: View {
     @State private var selectedScenario = "Ordering at a Café"
     @State private var stage: Stage
     @State private var engine = DialSceneConversationEngine()
-    @State private var selectedAnalysisWords: Set<String> = []
     @State private var isAnalyzingSpeech = false
     @State private var computedScoreText: String?
     @State private var speechAnalysisSubtitle: String?
