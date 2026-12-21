@@ -704,8 +704,8 @@ public final class AppState {
             prefetchedFluencyLapWords = nil
         }
 
-        let priorityWords = buildTopStutterAndSimilarWords(limit: 15)
-        let neededRandom = max(10, 30 - priorityWords.count)
+        let priorityWords = buildTopStutterAndSimilarWords(limit: 8)
+        let neededRandom = max(7, 15 - priorityWords.count)
 
         let task = Task<[String], Error> {
             let randomWords = (try? await ProlongedSpeechAPIService.fetchRandomWords(count: neededRandom)) ?? []
@@ -721,7 +721,7 @@ public final class AppState {
             if combined.isEmpty {
                 combined = Self.fallbackBeatBuddyPool
             }
-            let finalWords = Array(combined.prefix(30)).shuffled()
+            let finalWords = Array(combined.prefix(15)).shuffled()
             await MainActor.run {
                 self.prefetchedFluencyLapWords = finalWords
                 self.fluencyLapPrefetchTask = nil
@@ -742,7 +742,7 @@ public final class AppState {
             prefetchFluencyLapWords(force: true)
         }
         guard let task = fluencyLapPrefetchTask else {
-            return try await ProlongedSpeechAPIService.fetchRandomWords(count: 30)
+            return try await ProlongedSpeechAPIService.fetchRandomWords(count: 15)
         }
         let words = try await task.value
         prefetchedFluencyLapWords = nil

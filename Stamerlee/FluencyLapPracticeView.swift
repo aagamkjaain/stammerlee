@@ -19,7 +19,14 @@ public struct FluencyLapPracticeView: View {
         guard spokenWordsCount > 0 else {
             return "No words were spoken during this session."
         }
-        return "You spoke \(spokenWordsCount) \(spokenWordsCount == 1 ? "word" : "words") in 60 seconds."
+        return "Great job completing your 60-second daily challenge!"
+    }
+
+    private var analysisScoreText: String {
+        guard spokenWordsCount > 0, !fetchedWords.isEmpty else { return "0.0" }
+        let ratio = min(1.0, Double(spokenWordsCount) / Double(fetchedWords.count))
+        let score = (ratio * 10.0 * 10.0).rounded() / 10.0
+        return String(format: "%.1f", score)
     }
 
     private var analysisAffirmation: String {
@@ -37,9 +44,8 @@ public struct FluencyLapPracticeView: View {
                     BackgroundImagesDecorationView()
 
                     ExerciseAnalysisSkeletonView(
-                        scoreText: "\(scoredWords)",
-                        scoreUnitText: scoredWords == 1 ? "WORD" : "WORDS",
-                        highScoreText: "HIGH SCORE: \(state.fluencyLapPersonalBest) WORDS",
+                        scoreText: analysisScoreText,
+                        maxScoreText: "/ 10",
                         subtitle: analysisSubtitle,
                         affirmation: analysisAffirmation,
                         onDone: {
@@ -236,10 +242,6 @@ private struct FluencyLapHandsFreeView: View {
                         Text("Speak the word aloud")
                             .font(.system(size: 16, weight: .medium, design: .rounded))
                             .foregroundStyle(Color(red: 205 / 255, green: 200 / 255, blue: 235 / 255))
-                    } else {
-                        Text("\(wordsCompleted) \(wordsCompleted == 1 ? "word" : "words") spoken")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(StamerleeTheme.accentPurpleLight)
                     }
 
                     if let statusMessage {

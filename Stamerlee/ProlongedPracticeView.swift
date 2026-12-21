@@ -249,10 +249,46 @@ enum ProlongedSpeechAPIService {
         }.joined(separator: " ")
     }
 
+    private struct DatamuseWordItem: Decodable {
+        let word: String
+        let tags: [String]?
+    }
+
     static func fetchRandomWords(count: Int) async throws -> [String] {
+        // 1. Prefer high-frequency everyday spoken words from Datamuse
+        let everydayTopics = ["home", "food", "work", "family", "morning", "coffee", "travel", "music", "friend", "weather"]
+        let topic = everydayTopics.randomElement() ?? "morning"
+        if let datamuseURL = URL(string: "https://api.datamuse.com/words?ml=\(topic)&md=f&max=100") {
+            do {
+                let (data, response) = try await session.data(from: datamuseURL)
+                if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                    let items = try JSONDecoder().decode([DatamuseWordItem].self, from: data)
+                    let commonWords: [String] = items.compactMap { item in
+                        let w = item.word.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard (4...7).contains(w.count),
+                              w.allSatisfy({ $0.isASCII && $0.isLetter }) else {
+                            return nil
+                        }
+                        let freq = item.tags?
+                            .first(where: { $0.hasPrefix("f:") })
+                            .flatMap { Double($0.dropFirst(2)) } ?? 0.0
+                        guard freq >= 15.0 else { return nil }
+                        return w.capitalized
+                    }
+                    if !commonWords.isEmpty {
+                        return Array(commonWords.shuffled().prefix(count))
+                    }
+                }
+            } catch {
+                // Fall through to random-word-api fallback
+            }
+        }
+
+        // 2. Fallback: random-word-api filtered to short simple words
+        let fetchCount = max(count * 3, 20)
         let endpoints = [
-            "https://random-word-api.vercel.app/api?words=\(count)",
-            "https://random-word-api.herokuapp.com/word?number=\(count)"
+            "https://random-word-api.vercel.app/api?words=\(fetchCount)",
+            "https://random-word-api.herokuapp.com/word?number=\(fetchCount)"
         ]
 
         for endpoint in endpoints {
@@ -264,10 +300,11 @@ enum ProlongedSpeechAPIService {
                 }
                 let rawWords = try JSONDecoder().decode([String].self, from: data)
                 let cleaned = rawWords
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).capitalized }
-                    .filter { !$0.isEmpty }
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { (3...6).contains($0.count) && $0.allSatisfy({ $0.isASCII && $0.isLetter }) }
+                    .map { $0.capitalized }
                 if !cleaned.isEmpty {
-                    return cleaned
+                    return Array(cleaned.prefix(count))
                 }
             } catch {
                 continue
