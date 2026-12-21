@@ -6,14 +6,17 @@ import io
 import shutil
 import urllib.request
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import soundfile as sf
 
-try:
+if TYPE_CHECKING:
     from kokoro_onnx import Kokoro
+
+try:
+    from kokoro_onnx import Kokoro as _KokoroRuntime
 except ImportError:
-    Kokoro = None  # type: ignore[assignment,misc]
+    _KokoroRuntime = None  # type: ignore[assignment,misc]
 
 _CHECKPOINTS_DIR = Path(__file__).resolve().parent / "checkpoints"
 _MODEL_PATH = _CHECKPOINTS_DIR / "kokoro-v1.0.onnx"
@@ -42,11 +45,11 @@ def ensure_kokoro_checkpoints() -> None:
 
 def _get_kokoro() -> "Kokoro":
     global _kokoro_instance
-    if Kokoro is None:
+    if _KokoroRuntime is None:
         raise RuntimeError("kokoro-onnx is not installed. Run: pip install kokoro-onnx soundfile")
     ensure_kokoro_checkpoints()
     if _kokoro_instance is None:
-        _kokoro_instance = Kokoro(str(_MODEL_PATH), str(_VOICES_PATH))
+        _kokoro_instance = _KokoroRuntime(str(_MODEL_PATH), str(_VOICES_PATH))
     return _kokoro_instance
 
 
