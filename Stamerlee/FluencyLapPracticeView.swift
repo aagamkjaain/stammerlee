@@ -5,8 +5,9 @@ import AVFoundation
 public struct FluencyLapPracticeView: View {
     @Bindable public var state: AppState
     @State private var showAnalysis: Bool = false
-    @State private var scoredWords: Int = 0
     @State private var spokenWordsCount: Int = 0
+    @State private var fluentWordsCount: Int = 0
+    @State private var stutteredWordsCount: Int = 0
     @State private var fetchedWords: [String] = []
     @State private var isLoading: Bool = true
     @State private var errorMessage: String?
@@ -19,19 +20,23 @@ public struct FluencyLapPracticeView: View {
         guard spokenWordsCount > 0 else {
             return "No words were spoken during this session."
         }
-        return "Great job! You spoke \(spokenWordsCount) \(spokenWordsCount == 1 ? "word" : "words") in your 60-second daily challenge!"
+        if stutteredWordsCount > 0 {
+            return "You spoke \(spokenWordsCount) \(spokenWordsCount == 1 ? "word" : "words") — \(fluentWordsCount) without stuttering."
+        }
+        return "You spoke \(spokenWordsCount) \(spokenWordsCount == 1 ? "word" : "words") without stuttering!"
     }
 
     private var analysisScoreText: String {
-        guard spokenWordsCount > 0 else { return "0.0" }
-        let ratio = min(1.0, Double(spokenWordsCount) / 15.0)
-        let score = (ratio * 10.0 * 10.0).rounded() / 10.0
-        return String(format: "%.1f", score)
+        "\(fluentWordsCount)"
+    }
+
+    private var analysisUnitText: String {
+        fluentWordsCount == 1 ? "fluent word" : "fluent words"
     }
 
     private var analysisAffirmation: String {
-        if spokenWordsCount >= 10 { return "Awesome pace today!!" }
-        if spokenWordsCount > 0 { return "Great effort today!!" }
+        if fluentWordsCount >= 10 { return "Awesome pace today!!" }
+        if fluentWordsCount > 0 { return "Great effort today!!" }
         return "Try again whenever you're ready!"
     }
 
@@ -45,7 +50,8 @@ public struct FluencyLapPracticeView: View {
 
                     ExerciseAnalysisSkeletonView(
                         scoreText: analysisScoreText,
-                        maxScoreText: "/ 10",
+                        maxScoreText: "",
+                        scoreUnitText: analysisUnitText,
                         subtitle: analysisSubtitle,
                         affirmation: analysisAffirmation,
                         onDone: {
@@ -68,12 +74,13 @@ public struct FluencyLapPracticeView: View {
                     onBack: {
                         state.navigate(to: .homeDashboard, forward: false)
                     },
-                    onFinish: { completedCount in
-                        spokenWordsCount = completedCount
-                        scoredWords = completedCount
-                        state.fluencyLapPreviousWordCount = completedCount
-                        if completedCount > state.fluencyLapPersonalBest {
-                            state.fluencyLapPersonalBest = completedCount
+                    onFinish: { totalSpoken, fluentCount, stutteredCount in
+                        spokenWordsCount = totalSpoken
+                        fluentWordsCount = fluentCount
+                        stutteredWordsCount = stutteredCount
+                        state.fluencyLapPreviousWordCount = fluentCount
+                        if fluentCount > state.fluencyLapPersonalBest {
+                            state.fluencyLapPersonalBest = fluentCount
                         }
                         state.completeFluencyLap()
                         showAnalysis = true
@@ -180,12 +187,18 @@ private struct FluencyLapHandsFreeView: View {
     let durationSeconds: Int
     let fetchMoreWords: () async -> [String]?
     let onBack: () -> Void
-    let onFinish: (Int) -> Void
+    let onFinish: (Int, Int, Int) -> Void
 
     @State private var wordPool: [String]
     @State private var isFetchingMore = false
     @State private var currentWordIndex = 0
     @State private var wordsCompleted = 0
+    @State private var fluentWordsCount = 0
+    @State private var stutteredWordsCount = 0
+    @State private var matchedTokenOffset = 0
+    @State private var isCheckingFallback = false
+    @State private var pendingCheckTasks: [Task<Void, Never>] = []
+    @State private var isFinalizing = false
     @State private var timeRemaining: Int
     @State private var timerTask: Task<Void, Never>?
     @State private var detector = ContinuousWordDetector()
@@ -199,7 +212,7 @@ private struct FluencyLapHandsFreeView: View {
         durationSeconds: Int = 60,
         fetchMoreWords: @escaping () async -> [String]? = { nil },
         onBack: @escaping () -> Void,
-        onFinish: @escaping (Int) -> Void
+        onFinish: @escaping (Int, Int, Int) -> Void
     ) {
         self._wordPool = State(initialValue: initialWords)
         self.durationSeconds = durationSeconds
@@ -251,21 +264,30 @@ private struct FluencyLapHandsFreeView: View {
                             .foregroundStyle(Color(red: 205 / 255, green: 200 / 255, blue: 235 / 255))
                     }
 
-                    if isListening && !liveHeardText.isEmpty {
+                    if isFinalizing {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .scaleEffect(0.85)
+                                .tint(.white)
+                            Text("Checking fluency...")
+                                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .padding(.top, 4)
+                    } else if isListening && !liveHeardText.isEmpty {
                         Text("Heard: \"\(liveHeardText)\"")
                             .font(.system(size: 13.5, weight: .medium, design: .rounded))
                             .foregroundStyle(.white.opacity(0.85))
                             .multilineTextAlignment(.center)
-                    } else if let statusMessage {
+                    }
+                    if let statusMessage, !isFinalizing {
                         Text(statusMessage)
                             .font(.system(size: 13, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.8))
+                            .foregroundStyle(Color(red: 255 / 255, green: 195 / 255, blue: 120 / 255))
                             .multilineTextAlignment(.center)
-                            .padding(.top, 4)
+                            .padding(.top, 2)
                     }
                 }
-
-                timerProgressBar
 
                 Spacer(minLength: 24)
 
@@ -369,6 +391,7 @@ private struct FluencyLapHandsFreeView: View {
 
     private func startListeningForWord() {
         startTimerIfNeeded()
+        matchedTokenOffset = 0
         liveHeardText = ""
         statusMessage = nil
         isListening = true
@@ -378,12 +401,13 @@ private struct FluencyLapHandsFreeView: View {
             do {
                 try await detector.start(
                     onTranscript: { transcript in
-                        guard isListening else { return }
-                        liveHeardText = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                        handleTranscriptUpdate(transcript)
                     },
-                    onWordDetected: {
-                        guard isListening else { return }
-                        advanceMatchedWord()
+                    onSilenceFlush: { audioURL in
+                        handleSilenceFallback(audioURL: audioURL)
+                    },
+                    onRecognitionRestart: {
+                        matchedTokenOffset = 0
                     }
                 )
             } catch {
@@ -398,20 +422,169 @@ private struct FluencyLapHandsFreeView: View {
         }
     }
 
+    private func handleTranscriptUpdate(_ transcript: String) {
+        guard isListening else { return }
+        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        liveHeardText = trimmed
+
+        let target = Self.normalize(currentWord)
+        guard !target.isEmpty else { return }
+
+        let spokenTokens = trimmed
+            .split(whereSeparator: { $0.isWhitespace })
+            .map { Self.normalize(String($0)) }
+            .filter { !$0.isEmpty }
+
+        if spokenTokens.count < matchedTokenOffset {
+            matchedTokenOffset = 0
+        }
+        guard spokenTokens.count > matchedTokenOffset else { return }
+
+        for idx in matchedTokenOffset..<spokenTokens.count {
+            if Self.matches(spokenTokens[idx], target: target) {
+                matchedTokenOffset = idx + 1
+                let wordURL = detector.consumeMatchedWordAudio()
+                advanceMatchedWord(wordAudioURL: wordURL)
+                return
+            }
+        }
+
+        if let latest = spokenTokens.last, !latest.isEmpty {
+            statusMessage = "Say \"\(currentWord)\""
+        }
+    }
+
+    private func handleSilenceFallback(audioURL: URL?) {
+        guard isListening, !isCheckingFallback, let audioURL else {
+            if let audioURL { try? FileManager.default.removeItem(at: audioURL) }
+            return
+        }
+        let targetWord = currentWord
+        let targetIndex = currentWordIndex
+        isCheckingFallback = true
+
+        Task { @MainActor in
+            defer {
+                isCheckingFallback = false
+                try? FileManager.default.removeItem(at: audioURL)
+            }
+            guard isListening, currentWordIndex == targetIndex else { return }
+            do {
+                let result = try await StutterDetectorClient().analyzeAudio(fileURL: audioURL)
+                guard isListening, currentWordIndex == targetIndex else { return }
+                let whisperText = result.transcript.map(\.word).joined(separator: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !whisperText.isEmpty && Self.transcriptMatches(whisperText, target: targetWord) {
+                    statusMessage = nil
+                    let isFluent = result.summary.stutterEvents == 0
+                    advanceMatchedWord(wordAudioURL: nil, precomputedFluent: isFluent)
+                } else if !whisperText.isEmpty {
+                    statusMessage = "Heard \"\(whisperText)\" — say \"\(targetWord)\""
+                } else {
+                    statusMessage = "Didn't catch \"\(targetWord)\" — speak clearly"
+                }
+            } catch {
+                // Local stutter API unavailable: if Apple STT didn't match, prompt user to say the word.
+                if !liveHeardText.isEmpty {
+                    statusMessage = "Say \"\(targetWord)\""
+                }
+            }
+        }
+    }
+
+    private static func transcriptMatches(_ transcript: String, target: String) -> Bool {
+        let normalizedTarget = normalize(target)
+        guard !normalizedTarget.isEmpty else { return false }
+        return transcript
+            .split(whereSeparator: { $0.isWhitespace })
+            .map { normalize(String($0)) }
+            .filter { !$0.isEmpty }
+            .contains { matches($0, target: normalizedTarget) }
+    }
+
+    private static func normalize(_ word: String) -> String {
+        word.lowercased()
+            .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+    }
+
+    private static func matches(_ spoken: String, target: String) -> Bool {
+        if spoken == target { return true }
+        if target.count >= 3 && (spoken == target + "s" || target == spoken + "s") {
+            return true
+        }
+        if target.count >= 5 && levenshtein(spoken, target) <= 1 &&
+            (spoken.first == target.first || spoken.last == target.last) {
+            return true
+        }
+        return false
+    }
+
+    private static func levenshtein(_ a: String, _ b: String) -> Int {
+        let aChars = Array(a)
+        let bChars = Array(b)
+        if aChars.isEmpty { return bChars.count }
+        if bChars.isEmpty { return aChars.count }
+        var prev = Array(0...bChars.count)
+        for (i, ca) in aChars.enumerated() {
+            var curr = [i + 1]
+            for (j, cb) in bChars.enumerated() {
+                let cost = ca == cb ? 0 : 1
+                curr.append(min(prev[j + 1] + 1, curr[j] + 1, prev[j] + cost))
+            }
+            prev = curr
+        }
+        return prev[bChars.count]
+    }
+
     private func stopListeningOnly() {
         isListening = false
         liveHeardText = ""
-        detector.stop()
+        if let trailingURL = detector.stop() {
+            try? FileManager.default.removeItem(at: trailingURL)
+        }
     }
 
-    private func advanceMatchedWord() {
+    private func advanceMatchedWord(wordAudioURL: URL?, precomputedFluent: Bool? = nil) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         statusMessage = nil
         withAnimation(.easeInOut(duration: 0.16)) {
             wordsCompleted += 1
             currentWordIndex += 1
         }
+        if let precomputedFluent {
+            if precomputedFluent {
+                fluentWordsCount += 1
+            } else {
+                stutteredWordsCount += 1
+            }
+        } else {
+            enqueueBackgroundStutterCheck(audioURL: wordAudioURL)
+        }
         loadMoreWordsIfNeeded()
+    }
+
+    private func enqueueBackgroundStutterCheck(audioURL: URL?) {
+        guard let audioURL else {
+            fluentWordsCount += 1
+            return
+        }
+        let task = Task { @MainActor in
+            defer {
+                try? FileManager.default.removeItem(at: audioURL)
+            }
+            do {
+                let result = try await StutterDetectorClient().analyzeAudio(fileURL: audioURL)
+                if result.summary.stutterEvents == 0 {
+                    fluentWordsCount += 1
+                } else {
+                    stutteredWordsCount += 1
+                }
+            } catch {
+                // If the local stutter API is unavailable, count the spoken word as fluent.
+                fluentWordsCount += 1
+            }
+        }
+        pendingCheckTasks.append(task)
     }
 
     private func loadMoreWordsIfNeeded() {
@@ -432,18 +605,57 @@ private struct FluencyLapHandsFreeView: View {
         timerTask = nil
         isListening = false
         liveHeardText = ""
-        detector.stop()
+        if let trailingURL = detector.stop() {
+            try? FileManager.default.removeItem(at: trailingURL)
+        }
+        for task in pendingCheckTasks {
+            task.cancel()
+        }
+        pendingCheckTasks.removeAll()
     }
 
     private func finishSession() {
-        stopSession()
-        onFinish(wordsCompleted)
+        guard !isFinalizing else { return }
+        timerTask?.cancel()
+        timerTask = nil
+        isListening = false
+        liveHeardText = ""
+        if let trailingURL = detector.stop() {
+            try? FileManager.default.removeItem(at: trailingURL)
+        }
+
+        let tasksToAwait = pendingCheckTasks
+        pendingCheckTasks.removeAll()
+        if tasksToAwait.isEmpty {
+            onFinish(wordsCompleted, fluentWordsCount, stutteredWordsCount)
+            return
+        }
+
+        isFinalizing = true
+        Task { @MainActor in
+            await withTaskGroup(of: Void.self) { group in
+                for task in tasksToAwait {
+                    group.addTask { await task.value }
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(2.5))
+                }
+                await group.next()
+                group.cancelAll()
+            }
+            isFinalizing = false
+            onFinish(wordsCompleted, fluentWordsCount, stutteredWordsCount)
+        }
     }
 }
 
 @MainActor
 private final class ContinuousWordDetector {
     private var audioEngine: AVAudioEngine?
+    private var audioFormat: AVAudioFormat?
+    private var currentWordFile: AVAudioFile?
+    private var currentWordURL: URL?
+    private let fileQueue = DispatchQueue(label: "com.stamerlee.dailychallenge.audiofile")
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var speechRecognizer: SFSpeechRecognizer?
@@ -452,18 +664,24 @@ private final class ContinuousWordDetector {
     private var hasDetectedSpeech = false
     private var lastSpeechTime: Date = .distantPast
     private var lastAdvanceTime: Date = .distantPast
-    private var lastTranscriptWordCount = 0
     private var onTranscript: ((String) -> Void)?
-    private var onWordDetected: (() -> Void)?
+    private var onSilenceFlush: ((URL?) -> Void)?
+    private var onRecognitionRestart: (() -> Void)?
 
-    func start(onTranscript: @escaping (String) -> Void, onWordDetected: @escaping () -> Void) async throws {
-        stop()
+    func start(
+        onTranscript: @escaping (String) -> Void,
+        onSilenceFlush: @escaping (URL?) -> Void,
+        onRecognitionRestart: @escaping () -> Void
+    ) async throws {
+        if let leftover = stop() {
+            try? FileManager.default.removeItem(at: leftover)
+        }
         self.onTranscript = onTranscript
-        self.onWordDetected = onWordDetected
+        self.onSilenceFlush = onSilenceFlush
+        self.onRecognitionRestart = onRecognitionRestart
         self.hasDetectedSpeech = false
         self.lastSpeechTime = .distantPast
         self.lastAdvanceTime = .distantPast
-        self.lastTranscriptWordCount = 0
 
         let micGranted = await AVAudioApplication.requestRecordPermission()
         guard micGranted else {
@@ -494,34 +712,20 @@ private final class ContinuousWordDetector {
             throw NSError(domain: "ContinuousWordDetector", code: 4, userInfo: [NSLocalizedDescriptionKey: "Microphone audio format is unavailable."])
         }
 
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        self.recognitionRequest = request
+        self.audioFormat = format
+        openNextWordFile(format: format)
+
         self.audioEngine = engine
         self.isRunning = true
 
-        if let speechRecognizer {
-            recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, _ in
-                guard let self, let result else { return }
-                let text = result.bestTranscription.formattedString
-                let wordCount = text.split(whereSeparator: { $0.isWhitespace }).count
-                Task { @MainActor in
-                    guard self.isRunning else { return }
-                    self.onTranscript?(text)
-                    if wordCount > self.lastTranscriptWordCount,
-                       Date().timeIntervalSince(self.lastAdvanceTime) >= 0.35 {
-                        self.lastTranscriptWordCount = wordCount
-                        self.hasDetectedSpeech = false
-                        self.lastAdvanceTime = Date()
-                        self.onWordDetected?()
-                    }
-                }
-            }
-        }
+        startRecognitionTask()
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, weak request] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let self else { return }
-            request?.append(buffer)
+            self.recognitionRequest?.append(buffer)
+            self.fileQueue.async {
+                try? self.currentWordFile?.write(from: buffer)
+            }
 
             if let channelData = buffer.floatChannelData?[0] {
                 let frameLength = Int(buffer.frameLength)
@@ -549,6 +753,72 @@ private final class ContinuousWordDetector {
         startVADMonitor()
     }
 
+    private func startRecognitionTask() {
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+
+        guard isRunning, let speechRecognizer else { return }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        self.recognitionRequest = request
+
+        recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self else { return }
+            if let result {
+                let text = result.bestTranscription.formattedString
+                let isFinal = result.isFinal
+                Task { @MainActor in
+                    guard self.isRunning else { return }
+                    self.onTranscript?(text)
+                    if isFinal {
+                        self.onRecognitionRestart?()
+                        self.startRecognitionTask()
+                    }
+                }
+            } else if error != nil {
+                Task { @MainActor in
+                    guard self.isRunning else { return }
+                    self.onRecognitionRestart?()
+                    try? await Task.sleep(for: .milliseconds(150))
+                    if self.isRunning {
+                        self.startRecognitionTask()
+                    }
+                }
+            }
+        }
+    }
+
+    func consumeMatchedWordAudio() -> URL? {
+        hasDetectedSpeech = false
+        lastAdvanceTime = Date()
+        return rotateWordAudioFile()
+    }
+
+    private func openNextWordFile(format: AVAudioFormat) {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dc-word-\(UUID().uuidString).wav")
+        let file = try? AVAudioFile(forWriting: url, settings: format.settings)
+        fileQueue.sync {
+            self.currentWordFile = file
+            self.currentWordURL = file != nil ? url : nil
+        }
+    }
+
+    private func rotateWordAudioFile() -> URL? {
+        var finishedURL: URL?
+        let nextURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dc-word-\(UUID().uuidString).wav")
+        let nextFile = audioFormat.flatMap { try? AVAudioFile(forWriting: nextURL, settings: $0.settings) }
+        fileQueue.sync {
+            finishedURL = self.currentWordURL
+            self.currentWordFile = nextFile
+            self.currentWordURL = nextFile != nil ? nextURL : nil
+        }
+        return finishedURL
+    }
+
     private func startVADMonitor() {
         vadMonitorTask?.cancel()
         vadMonitorTask = Task { @MainActor [weak self] in
@@ -558,16 +828,18 @@ private final class ContinuousWordDetector {
                 let now = Date()
                 let silenceElapsed = now.timeIntervalSince(self.lastSpeechTime)
                 let sinceLastAdvance = now.timeIntervalSince(self.lastAdvanceTime)
-                if self.hasDetectedSpeech && silenceElapsed >= 0.45 && sinceLastAdvance >= 0.55 {
+                if self.hasDetectedSpeech && silenceElapsed >= 0.95 && sinceLastAdvance >= 1.0 {
                     self.hasDetectedSpeech = false
                     self.lastAdvanceTime = now
-                    self.onWordDetected?()
+                    let finishedURL = self.rotateWordAudioFile()
+                    self.onSilenceFlush?(finishedURL)
                 }
             }
         }
     }
 
-    func stop() {
+    @discardableResult
+    func stop() -> URL? {
         isRunning = false
         vadMonitorTask?.cancel()
         vadMonitorTask = nil
@@ -578,10 +850,18 @@ private final class ContinuousWordDetector {
             engine.inputNode.removeTap(onBus: 0)
         }
         audioEngine = nil
+        audioFormat = nil
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         recognitionTask?.cancel()
         recognitionTask = nil
+        var trailingURL: URL?
+        fileQueue.sync {
+            trailingURL = self.currentWordURL
+            self.currentWordFile = nil
+            self.currentWordURL = nil
+        }
+        return trailingURL
     }
 }
 
