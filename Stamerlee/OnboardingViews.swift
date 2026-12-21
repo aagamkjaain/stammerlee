@@ -1,28 +1,19 @@
 import SwiftUI
 
-// =============================================================================
-// MARK: - ONBOARDING VIEWS (Consolidated)
-// Contains: LoginView, OnboardingStepOneView,
-//           OnboardingStepTwoView, DailyGoalView, ExploreActivitiesView
-// (LaunchView lives in LaunchView.swift)
-// =============================================================================
+// MARK: - Onboarding Views
+// Contains: LoginView, OnboardingStepOneView, OnboardingStepTwoView,
+//           OnboardingNameView, ExploreActivitiesView
 
-// MARK: - 2. Login Screen
+// MARK: - Login Screen
 public struct LoginView: View {
     @Bindable public var state: AppState
-
-    /// When shown as an overlay over the onboarding screen, blur the content behind
-    /// with a glass material. When shown standalone (e.g. after logging out), use a
-    /// solid dark background instead.
     public var blurBackground: Bool = true
 
-    @State private var emailInput: String = ""
-    @State private var passwordInput: String = ""
     @State private var activeSheet: ActiveSheet? = nil
     @State private var sheetAppeared: Bool = false
 
     private enum ActiveSheet: Identifiable {
-        case emailSignIn, terms, privacy
+        case terms, privacy
         var id: Int { hashValue }
     }
 
@@ -59,17 +50,6 @@ public struct LoginView: View {
                 VStack(spacing: 12) {
                     SocialAuthRow(type: .apple) { handleAuth(provider: "Apple") }
                     SocialAuthRow(type: .google) { handleAuth(provider: "Google") }
-
-                    HStack(spacing: 12) {
-                        Rectangle().fill(StamerleeTheme.dividerLight).frame(height: 1)
-                        Text("OR")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(StamerleeTheme.textSecondaryLight.opacity(0.8))
-                        Rectangle().fill(StamerleeTheme.dividerLight).frame(height: 1)
-                    }
-                    .padding(.vertical, 2)
-
-//                    SocialAuthRow(type: .email) { activeSheet = .emailSignIn }
                 }
 
                 VStack(spacing: 4) {
@@ -138,8 +118,6 @@ public struct LoginView: View {
         NavigationStack {
             Group {
                 switch sheet {
-                case .emailSignIn:
-                    emailForm
                 case .terms:
                     legalSheet(title: "Terms of Service", text: "Stamerlee provides personalized fluency exercises.")
                 case .privacy:
@@ -153,40 +131,6 @@ public struct LoginView: View {
             }
         }
         .presentationDetents([.medium])
-    }
-
-    private var emailForm: some View {
-        VStack(spacing: 16) {
-            Text("Sign in with Email")
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .padding(.top, 16)
-
-            TextField("Email address", text: $emailInput)
-                .keyboardType(.emailAddress)
-                .textContentType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding()
-                .background(Color(red: 242 / 255, green: 244 / 255, blue: 250 / 255))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-
-            SecureField("Password", text: $passwordInput)
-                .textContentType(.password)
-                .padding()
-                .background(Color(red: 242 / 255, green: 244 / 255, blue: 250 / 255))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-
-            PrimaryActionButton(title: "Continue") {
-                state.signIn(method: "Email", email: emailInput.isEmpty ? "user@stamerlee.com" : emailInput)
-                passwordInput = ""
-                activeSheet = nil
-                state.isSigningIn = false
-                state.navigate(to: .nameInput, forward: true)
-            }
-            .padding(.top, 8)
-            Spacer()
-        }
-        .padding(.horizontal, 24)
     }
 
     private func legalSheet(title: String, text: String) -> some View {
@@ -487,116 +431,7 @@ public struct OnboardingNameView: View {
     }
 }
 
-// MARK: - 5. Daily Goal View
-public struct DailyGoalView: View {
-    @Bindable public var state: AppState
-
-    private let goalOptions = [5, 10, 15, 20]
-
-    public init(state: AppState) {
-        self.state = state
-    }
-
-    public var body: some View {
-        ZStack {
-            StamerleeTheme.backgroundDark.ignoresSafeArea()
-
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    BackNavButton {
-                        state.navigate(to: .onboarding2, forward: false)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 16)
-
-                Text("Set Your Goals")
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-                    .foregroundStyle(StamerleeTheme.textPrimaryDark)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 16)
-                    .padding(.bottom, 28)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    
-
-                    VStack(spacing: 0) {
-                        ForEach(goalOptions, id: \.self) { minutes in
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    state.dailyPracticeMinutes = minutes
-                                }
-                            } label: {
-                                HStack {
-                                    Text("\(minutes) min/day")
-                                        .font(.system(
-                                            size: 15,
-                                            weight: state.dailyPracticeMinutes == minutes ? .semibold : .regular,
-                                            design: .rounded
-                                        ))
-                                        .foregroundStyle(StamerleeTheme.textPrimaryLight)
-
-                                    Spacer()
-
-                                    ZStack {
-                                        if state.dailyPracticeMinutes == minutes {
-                                            Circle()
-                                                .fill(StamerleeTheme.primaryBlue)
-                                                .frame(width: 22, height: 22)
-
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 11, weight: .bold))
-                                                .foregroundStyle(.white)
-                                        } else {
-                                            Circle()
-                                                .stroke(
-                                                    Color(red: 210 / 255, green: 215 / 255, blue: 228 / 255),
-                                                    lineWidth: 1.8
-                                                )
-                                                .frame(width: 22, height: 22)
-                                        }
-                                    }
-                                }
-                                .padding(.horizontal, 16)
-                                .frame(minHeight: 64)
-                                .background(
-                                    state.dailyPracticeMinutes == minutes
-                                        ? StamerleeTheme.primaryBlue.opacity(0.08)
-                                        : Color.clear
-                                )
-                            }
-
-                            if minutes != goalOptions.last {
-                                Divider()
-                                    .padding(.horizontal, 16)
-                            }
-                        }
-                    }
-                }
-                .background(StamerleeTheme.cardLight)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .shadow(color: Color.black.opacity(0.18), radius: 16, x: 0, y: 8)
-                .padding(.horizontal, 20)
-
-                Spacer()
-
-                PrimaryActionButton(
-                    title: "Next",
-                    compact: true
-                ) {
-                    state.navigate(to: .exploreActivities, forward: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
-            }
-        }
-        .sensoryFeedback(.selection, trigger: state.dailyPracticeMinutes)
-    }
-}
-
-// MARK: - 6. Explore Activities View
+// MARK: - Explore Activities View
 public struct ExploreActivitiesView: View {
     @Bindable public var state: AppState
 

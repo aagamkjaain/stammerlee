@@ -156,7 +156,7 @@ public struct PictureDescriptionIntroView: View {
             // CTA Button
             VStack(spacing: 16) {
                 // Purple Glass Effect CTA Button
-                PicGlassActionButton(title: "Begin") {
+                GlassActionButton(title: "Begin") {
                     goToStep(.encouragement)
                 }
             }
@@ -170,7 +170,7 @@ public struct PictureDescriptionIntroView: View {
         VStack(spacing: 16) {
             Spacer()
 
-            PicTwinklingStarView(assetName: "Sparkle-2", size: 28, delay: 0.1, duration: 1.0)
+            TwinklingStarView(assetName: "Sparkle-2", size: 28, delay: 0.1, duration: 1.0)
 
             Text("Let's understand how Picture\nDescription works:")
                 .font(.system(size: 21, weight: .medium, design: .rounded))
@@ -324,7 +324,7 @@ public struct PictureDescriptionIntroView: View {
             Spacer()
 
             // Glass Action Button to proceed immediately (or auto-redirects after celebration)
-            PicGlassActionButton(title: "Continue") {
+            GlassActionButton(title: "Continue") {
                 redirectToPractice()
             }
             .padding(.horizontal, 24)
@@ -462,20 +462,20 @@ public struct PictureDescriptionIntroView: View {
     @ViewBuilder
     private func twinklingStarsLayer(w: CGFloat, h: CGFloat) -> some View {
         ZStack {
-            PicTwinklingStarView(assetName: "Sparkle", size: 28, delay: 0.0, duration: 1.1)
+            TwinklingStarView(assetName: "Sparkle", size: 28, delay: 0.0, duration: 1.1)
                 .position(x: w * 0.32, y: h * 0.07)
 
             if step != .intro && step != .wellDone {
-                PicTwinklingStarView(assetName: "Sparkle", size: 24, delay: 0.4, duration: 1.35)
+                TwinklingStarView(assetName: "Sparkle", size: 24, delay: 0.4, duration: 1.35)
                     .position(x: w * 0.74, y: h * 0.14)
 
-                PicTwinklingStarView(assetName: "Floating mote", size: 10, delay: 0.2, duration: 0.95)
+                TwinklingStarView(assetName: "Floating mote", size: 10, delay: 0.2, duration: 0.95)
                     .position(x: w * 0.18, y: h * 0.58)
 
-                PicTwinklingStarView(assetName: "Sparkle-2", size: 26, delay: 0.6, duration: 1.2)
+                TwinklingStarView(assetName: "Sparkle-2", size: 26, delay: 0.6, duration: 1.2)
                     .position(x: w * 0.84, y: h * 0.62)
 
-                PicTwinklingStarView(assetName: "Floating mote", size: 10, delay: 0.8, duration: 1.4)
+                TwinklingStarView(assetName: "Floating mote", size: 10, delay: 0.8, duration: 1.4)
                     .position(x: w * 0.35, y: h * 0.68)
             }
         }
@@ -544,63 +544,6 @@ public struct PictureDescriptionIntroView: View {
                 isListening = false
                 pulseMic = false
                 goToStep(.wellDone)
-            }
-        }
-    }
-}
-
-// MARK: - Glass Action Button
-private struct PicGlassActionButton: View {
-    let title: String
-    var icon: String? = nil
-    let action: () -> Void
-
-    init(title: String, icon: String? = nil, action: @escaping () -> Void) {
-        self.title = title
-        self.icon = icon
-        self.action = action
-    }
-
-    var body: some View {
-        GlassActionButton(title: title, icon: icon, action: action)
-    }
-}
-
-// MARK: - Natural Star Twinkle Component
-private struct PicTwinklingStarView: View {
-    let assetName: String
-    let size: CGFloat
-    let delay: Double
-    let duration: Double
-
-    @State private var isTwinkling = false
-
-    var body: some View {
-        Group {
-            if let uiImage = UIImage(named: assetName) ?? UIImage(contentsOfFile: Bundle.main.path(forResource: assetName, ofType: "png") ?? "") {
-                Image(uiImage: uiImage)
-                    .resizable()
-            } else {
-                Image(assetName)
-                    .resizable()
-            }
-        }
-        .scaledToFit()
-        .frame(width: size, height: size)
-        .scaleEffect(isTwinkling ? 1.18 : 0.75)
-        .opacity(isTwinkling ? 1.0 : 0.36)
-        .shadow(
-            color: Color(red: 255 / 255, green: 225 / 255, blue: 120 / 255).opacity(isTwinkling ? 0.85 : 0.12),
-            radius: isTwinkling ? 7 : 1
-        )
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                withAnimation(
-                    .easeInOut(duration: duration)
-                    .repeatForever(autoreverses: true)
-                ) {
-                    isTwinkling = true
-                }
             }
         }
     }

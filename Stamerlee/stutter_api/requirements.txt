@@ -1,34 +1,21 @@
-# Core ML & Audio
-# Note: ffmpeg must also be installed on the system (e.g., `brew install ffmpeg` on macOS,
-# `sudo apt-get install ffmpeg` on Ubuntu/Debian) for decoding .ogg/.opus/.m4a/.mp3 audio.
+# Core ML & Audio (requires system ffmpeg: `brew install ffmpeg`)
 torch>=2.2.0
 torchaudio>=2.2.0
 transformers>=4.40.0
-accelerate>=0.28.0
 
-# Audio processing & VAD
-librosa>=0.10.1
+# Audio processing, VAD & ASR
 soundfile>=0.12.1
 silero-vad>=5.1
-
-# ASR with word-level timestamps
 faster-whisper>=1.0.0
 
-# Data, metrics, & visualization
+# Data & utilities
 numpy>=1.26.0
-pandas>=2.2.0
-scikit-learn>=1.4.0
 scipy>=1.12.0
 matplotlib>=3.8.0
 pyyaml>=6.0.1
-tqdm>=4.66.0
 
-# Web UI & REST API
-gradio>=4.30.0
+# REST API & Kokoro TTS
 fastapi>=0.110.0
 uvicorn[standard]>=0.29.0
 python-multipart>=0.0.9
 kokoro-onnx>=0.4.0
-
-# Testing
-pytest>=8.0.0

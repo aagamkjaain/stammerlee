@@ -71,9 +71,6 @@ public struct ContentView: View {
                 case .onboarding2:
                     OnboardingStepTwoView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
-                case .dailyGoal:
-                    DailyGoalView(state: appState)
-                        .transition(slideTransition(for: appState.navigationDirection))
                 case .exploreActivities:
                     ExploreActivitiesView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
@@ -90,9 +87,6 @@ public struct ContentView: View {
                         .transition(.identity)
                 case .fluencyLapIntro:
                     FluencyLapIntroView(state: appState)
-                        .transition(slideTransition(for: appState.navigationDirection))
-                case .fluencyLap:
-                    FluencyLapView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
                 case .fluencyLapCountdown:
                     FluencyLapIntroView(state: appState, startsWithCountdown: true)
@@ -115,7 +109,7 @@ public struct ContentView: View {
                 case .pictureDescriptionIntro:
                     PictureDescriptionIntroView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
-                case .pictureDescriptionDifficulty, .pictureDescriptionPractice:
+                case .pictureDescriptionPractice:
                     PictureDescriptionEasyView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
                 case .dialSceneIntro:
@@ -127,7 +121,7 @@ public struct ContentView: View {
                 case .narrationIntro:
                     NarrationIntroView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
-                case .narrationDifficulty, .narrationPractice:
+                case .narrationPractice:
                     NarrationPracticeView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
                 case .beatBuddyIntro:
@@ -225,7 +219,6 @@ public struct ContentView: View {
 
             guard isProfileAvatarTransition else {
                 avatarHeroVisible = false
-                appState.heroAvatarHiddenSlot = nil
                 appState.isHeroAvatarTransitionActive = false
                 return
             }
@@ -260,7 +253,6 @@ public struct ContentView: View {
             avatarHeroFrame = targetFrame
         } completion: {
             avatarHeroVisible = false
-            appState.heroAvatarHiddenSlot = nil
             appState.isHeroAvatarTransitionActive = false
         }
     }

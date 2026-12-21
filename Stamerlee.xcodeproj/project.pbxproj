@@ -29,9 +29,6 @@
 		AA000001029 /* NarrationPracticeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002029 /* NarrationPracticeView.swift */; };
 		AA000001031 /* BeatBuddyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002031 /* BeatBuddyViews.swift */; };
 		AA000001032 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002032 /* ProfileView.swift */; };
-		AA000001033 /* SummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002033 /* SummaryView.swift */; };
-		AA000001034 /* AppTabBinding.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002034 /* AppTabBinding.swift */; };
-		AA000001035 /* FluencyLapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002035 /* FluencyLapView.swift */; };
 		AA000001036 /* FluencyLapPracticeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002036 /* FluencyLapPracticeView.swift */; };
 		AA000001037 /* FluencyLapIntroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002037 /* FluencyLapIntroView.swift */; };
 		AA000001038 /* LaunchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000002038 /* LaunchView.swift */; };
@@ -62,9 +59,6 @@
 		AA000002029 /* NarrationPracticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NarrationPracticeView.swift; sourceTree = "<group>"; };
 		AA000002031 /* BeatBuddyViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeatBuddyViews.swift; sourceTree = "<group>"; };
 		AA000002032 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
-		AA000002033 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
-		AA000002034 /* AppTabBinding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTabBinding.swift; sourceTree = "<group>"; };
-		AA000002035 /* FluencyLapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FluencyLapView.swift; sourceTree = "<group>"; };
 		AA000002036 /* FluencyLapPracticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FluencyLapPracticeView.swift; sourceTree = "<group>"; };
 		AA000002037 /* FluencyLapIntroView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FluencyLapIntroView.swift; sourceTree = "<group>"; };
 		AA000002038 /* LaunchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchView.swift; sourceTree = "<group>"; };
@@ -114,9 +108,6 @@
 				AA000002029 /* NarrationPracticeView.swift */,
 				AA000002031 /* BeatBuddyViews.swift */,
 				AA000002032 /* ProfileView.swift */,
-				AA000002033 /* SummaryView.swift */,
-				AA000002034 /* AppTabBinding.swift */,
-				AA000002035 /* FluencyLapView.swift */,
 				AA000002036 /* FluencyLapPracticeView.swift */,
 				AA000002037 /* FluencyLapIntroView.swift */,
 				AA000002038 /* LaunchView.swift */,
@@ -246,9 +237,6 @@
 				AA000001010 /* Components.swift in Sources */,
 				AA000001011 /* Illustrations.swift in Sources */,
 				AA000001032 /* ProfileView.swift in Sources */,
-				AA000001033 /* SummaryView.swift in Sources */,
-				AA000001034 /* AppTabBinding.swift in Sources */,
-				AA000001035 /* FluencyLapView.swift in Sources */,
 				AA000001036 /* FluencyLapPracticeView.swift in Sources */,
 				AA000001037 /* FluencyLapIntroView.swift in Sources */,
 				AA000001038 /* LaunchView.swift in Sources */,

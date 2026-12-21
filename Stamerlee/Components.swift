@@ -166,13 +166,11 @@ public struct PrimaryActionButton: View {
 public enum SocialAuthType {
     case apple
     case google
-//    case email
-    
+
     var title: String {
         switch self {
         case .apple: return "Continue with Apple"
         case .google: return "Continue with Google"
-//        case .email: return "Continue with Email"
         }
     }
 }
@@ -241,10 +239,6 @@ public struct SocialAuthRow: View {
             Image("googlesvg")
                 .resizable()
                 .frame(width: 20, height: 20)
-//        case .email:
-//            Image(systemName: "envelope")
-//                .font(.system(size: 17, weight: .semibold))
-//                .foregroundStyle(StamerleeTheme.primaryBlue)
         }
     }
 }
@@ -271,85 +265,6 @@ public struct BackNavButton: View {
         }
         .buttonStyle(.haptic)
         .accessibilityLabel("Go Back")
-    }
-}
-
-// MARK: - Option Selection Row (Radio / Checkmark)
-public struct SoundOption: Hashable {
-    public let title: String
-    public let subtitle: String?
-
-    public init(title: String, subtitle: String? = nil) {
-        self.title = title
-        self.subtitle = subtitle
-    }
-}
-
-public struct OptionSelectRow: View {
-    public let option: SoundOption
-    public let isSelected: Bool
-    public let onSelect: () -> Void
-    
-    public init(option: SoundOption, isSelected: Bool, onSelect: @escaping () -> Void) {
-        self.option = option
-        self.isSelected = isSelected
-        self.onSelect = onSelect
-    }
-
-    public var body: some View {
-        Button(action: {
-            onSelect()
-        }) {
-            HStack(spacing: 12) {
-                // Title and optional example subtitle
-                VStack(alignment: .leading, spacing: 3) {
-                    if let subtitle = option.subtitle {
-                        HStack(spacing: 4) {
-                            Text(option.title)
-                                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                .foregroundStyle(StamerleeTheme.textPrimaryLight)
-                            
-                            Text("(\(subtitle))")
-                                .font(.system(size: 14, weight: .regular, design: .rounded))
-                                .foregroundStyle(StamerleeTheme.textSecondaryLight)
-                        }
-                    } else {
-                        Text(option.title)
-                            .font(.system(size: 15, weight: .medium, design: .rounded))
-                            .foregroundStyle(StamerleeTheme.textPrimaryLight)
-                    }
-                }
-                
-                Spacer()
-                
-                // Custom Radio / Checked Indicator
-                ZStack {
-                    if isSelected {
-                        Circle()
-                            .fill(StamerleeTheme.primaryBlue)
-                            .frame(width: 22, height: 22)
-                        
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .transition(.scale.combined(with: .opacity))
-                    } else {
-                        Circle()
-                            .stroke(Color(red: 210 / 255, green: 215 / 255, blue: 228 / 255), lineWidth: 1.8)
-                            .frame(width: 22, height: 22)
-                    }
-                }
-                .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isSelected)
-            }
-            .padding(.vertical, 14)
-            .padding(.horizontal, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? StamerleeTheme.primaryBlue.opacity(0.06) : Color.clear)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.haptic)
     }
 }
 
@@ -410,94 +325,6 @@ public struct DifficultyCard: View {
     private var badge: some View {
         Color.clear
             .frame(width: 30, height: 30)
-    }
-}
-
-// MARK: - Exercise Intro Skeleton View
-/// Standardized intro template for all exercises (Prolonged Speech, Dial Scene, Picture Description, Narration).
-public struct ExerciseIntroSkeletonView: View {
-    public let title: String
-    public let subtitle: String
-    public let heroImageName: String
-    public let continueButtonTitle: String
-    public let onBack: () -> Void
-    public let onContinue: () -> Void
-
-    @State private var breatheEffect: Bool = false
-
-    public init(
-        title: String,
-        subtitle: String,
-        heroImageName: String,
-        continueButtonTitle: String = "Continue",
-        onBack: @escaping () -> Void,
-        onContinue: @escaping () -> Void
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.heroImageName = heroImageName
-        self.continueButtonTitle = continueButtonTitle
-        self.onBack = onBack
-        self.onContinue = onContinue
-    }
-
-    public var body: some View {
-        ZStack {
-            StamerleeTheme.backgroundDark
-                .ignoresSafeArea()
-
-            BackgroundImagesDecorationView()
-
-            VStack(alignment: .leading, spacing: 0) {
-                // Top Navigation Bar
-                HStack {
-                    BackNavButton(action: onBack)
-                    Spacer()
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 16)
-
-                // Headings Section
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(title)
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                        .foregroundStyle(StamerleeTheme.textPrimaryDark)
-                        .lineSpacing(2)
-
-                    Text(subtitle)
-                        .font(.system(size: 16, weight: .regular, design: .rounded))
-                        .foregroundStyle(.white)
-                        .lineSpacing(4)
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 22)
-
-                // Hero Illustration
-                Image(heroImageName)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxHeight: 360)
-                    .shadow(color: Color.black.opacity(0.35), radius: 20, x: 0, y: 10)
-                    .scaleEffect(breatheEffect ? 1.015 : 0.985)
-                    .animation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true), value: breatheEffect)
-                    .accessibilityHidden(true)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-
-                Spacer()
-
-                // Bottom CTA Button ("Continue")
-                VStack {
-                    PrimaryActionButton(title: continueButtonTitle, action: onContinue)
-                }
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
-            }
-        }
-        .onAppear {
-            breatheEffect = true
-        }
     }
 }
 
@@ -608,36 +435,6 @@ public struct PulsingMicrophoneButton: View {
             disabled: disabled,
             action: action
         )
-    }
-}
-
-// MARK: - Speech Microphone Button
-public struct SpeechMicrophoneButton: View {
-    @Binding public var isListening: Bool
-    public let action: () -> Void
-
-    public init(isListening: Binding<Bool>, action: @escaping () -> Void) {
-        self._isListening = isListening
-        self.action = action
-    }
-
-    public var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: isListening ? "waveform" : "mic.fill")
-                    .font(.system(size: 18, weight: .bold))
-
-                Text(isListening ? "Listening" : "Tap to speak")
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: 290, minHeight: 48)
-            .background(StamerleeTheme.primaryBlue)
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.haptic(weight: .medium, pressedScale: 0.97))
-        .padding(.horizontal, 24)
-        .accessibilityLabel(isListening ? "Listening" : "Tap to speak")
     }
 }
 

@@ -382,7 +382,6 @@ public struct HomeDashboardView: View {
                 AppSoundEffectPlayer.shared.play("normalclick")
                 dailyChallengeTip.invalidate(reason: .actionPerformed)
                 if state.hasCompletedFluencyLapIntro {
-                    state.fluencyLapWordCount = 20
                     state.navigate(to: .fluencyLapCountdown)
                 } else {
                     state.navigate(to: .fluencyLapIntro)
@@ -578,18 +577,5 @@ private struct FloatingBelowTipView<T: Tip>: View {
                 }
             )
             .offset(y: tipHeight + 8)
-    }
-}
-
-public struct DashboardTabView: View {
-    @Bindable public var state: AppState
-
-    public init(state: AppState) {
-        self.state = state
-    }
-
-    public var body: some View {
-        HomeDashboardView(state: state)
-            .preferredColorScheme(.dark)
     }
 }
