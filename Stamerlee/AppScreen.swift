@@ -1431,7 +1431,7 @@ public struct DailyChallengeWalkthroughTip: Tip {
     }
 
     public var message: Text? {
-        Text("Great job on Prolonged Speech! Take a 60-second Fluency Lap to build your streak.")
+        Text("Great job on Prolonged Speech! Take a 60-second Daily Challenge to build your streak.")
     }
 }
 
