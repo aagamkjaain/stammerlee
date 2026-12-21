@@ -63,6 +63,32 @@ public struct PictureDescriptionEasyView: View {
                     state.navigate(to: .homeDashboard, forward: false)
                 }
                 Spacer()
+                if currentQuestionIndex > 0 && !isAnalyzingSpeech {
+                    Button {
+                        if isListening {
+                            isListening = false
+                            liveRecorder.cancel()
+                        }
+                        liveTranscript = ""
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            currentQuestionIndex = max(0, currentQuestionIndex - 1)
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("Retry")
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.14))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Retry previous question")
+                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 16)
@@ -87,44 +113,14 @@ public struct PictureDescriptionEasyView: View {
 
             if let questions = payload?.questionResult.questions, !questions.isEmpty {
                 let safeIndex = min(currentQuestionIndex, questions.count - 1)
-                VStack(spacing: 8) {
-                    Text(questions[safeIndex])
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.black)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity)
-
-                    if questions.count > 1 {
-                        HStack {
-                            Text("Question \(safeIndex + 1) of \(questions.count)")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.black.opacity(0.6))
-
-                            Spacer()
-
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    currentQuestionIndex = (safeIndex + 1) % questions.count
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(safeIndex + 1 < questions.count ? "Follow-up" : "First Question")
-                                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                                    Image(systemName: "arrow.right")
-                                        .font(.system(size: 11, weight: .bold))
-                                }
-                                .foregroundStyle(StamerleeTheme.primaryBlue)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .padding(.horizontal, 24)
-                .padding(.top, 14)
+                Text(questions[safeIndex])
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
             }
 
             Spacer(minLength: 10)
