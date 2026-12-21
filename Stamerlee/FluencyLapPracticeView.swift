@@ -873,21 +873,15 @@ public struct SpeakPracticeScreen: View {
     let onFinish: () -> Void
     let allowsMultilinePrompt: Bool
     let showBackgroundImages: Bool
-    let timerDurationSeconds: Int?
     let showProgressCounter: Bool
     let showMicrophonePrompt: Bool
-    let loopPrompts: Bool
     let checkingStatusText: String
-    let onWordsCompletedCount: ((Int) -> Void)?
     let onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))?
     let onPromptSkipped: ((_ index: Int, _ displayPrompt: String) -> Void)?
 
     @State private var currentWordIndex = 0
     @State private var isListening = false
     @State private var advanceTask: Task<Void, Never>?
-    @State private var timeRemaining = 60
-    @State private var sessionTimerTask: Task<Void, Never>?
-    @State private var wordsCompleted = 0
     @State private var audioRecorder = SpeechAudioRecorder()
     @State private var recordingStartTask: Task<Void, Never>?
     @State private var spokenProgress: Double = 0.0
@@ -901,14 +895,11 @@ public struct SpeakPracticeScreen: View {
         instruction: String? = nil,
         allowsMultilinePrompt: Bool = false,
         showBackgroundImages: Bool = false,
-        timerDurationSeconds: Int? = nil,
         showProgressCounter: Bool = true,
         showMicrophonePrompt: Bool = true,
-        loopPrompts: Bool = false,
         checkingStatusText: String = "Checking vowel stretch...",
         onBack: @escaping () -> Void,
         onFinish: @escaping () -> Void,
-        onWordsCompletedCount: ((Int) -> Void)? = nil,
         onPromptRecorded: ((_ index: Int, _ displayPrompt: String, _ audioURL: URL) async -> (passed: Bool, feedback: String?))? = nil,
         onPromptSkipped: ((_ index: Int, _ displayPrompt: String) -> Void)? = nil
     ) {
@@ -917,14 +908,11 @@ public struct SpeakPracticeScreen: View {
         self.instruction = instruction
         self.allowsMultilinePrompt = allowsMultilinePrompt
         self.showBackgroundImages = showBackgroundImages
-        self.timerDurationSeconds = timerDurationSeconds
         self.showProgressCounter = showProgressCounter
         self.showMicrophonePrompt = showMicrophonePrompt
-        self.loopPrompts = loopPrompts
         self.checkingStatusText = checkingStatusText
         self.onBack = onBack
         self.onFinish = onFinish
-        self.onWordsCompletedCount = onWordsCompletedCount
         self.onPromptRecorded = onPromptRecorded
         self.onPromptSkipped = onPromptSkipped
     }
@@ -954,10 +942,6 @@ public struct SpeakPracticeScreen: View {
 
             VStack(spacing: 0) {
                 topBar
-
-                if let duration = timerDurationSeconds {
-                    timerProgressBar(duration: duration)
-                }
 
                 if let instruction, !instruction.isEmpty {
                     Text(instruction)
@@ -1044,25 +1028,8 @@ public struct SpeakPracticeScreen: View {
             .padding(.top, 8)
         }
         .preferredColorScheme(.dark)
-        .onAppear {
-            if let duration = timerDurationSeconds {
-                timeRemaining = duration
-                sessionTimerTask?.cancel()
-                sessionTimerTask = Task { @MainActor in
-                    while timeRemaining > 0 && !Task.isCancelled {
-                        try? await Task.sleep(nanoseconds: 1_000_000_000)
-                        guard !Task.isCancelled else { break }
-                        timeRemaining -= 1
-                    }
-                    if timeRemaining == 0 {
-                        finishPractice()
-                    }
-                }
-            }
-        }
         .onDisappear {
             advanceTask?.cancel()
-            sessionTimerTask?.cancel()
             recordingStartTask?.cancel()
             audioRecorder.cancelRecording()
         }
@@ -1255,61 +1222,9 @@ public struct SpeakPracticeScreen: View {
         }
     }
 
-    private func timerProgressBar(duration: Int) -> some View {
-        VStack(spacing: 8) {
-            HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: "stopwatch.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(timeRemaining <= 10 ? Color(red: 255 / 255, green: 110 / 255, blue: 110 / 255) : Color(red: 180 / 255, green: 165 / 255, blue: 255 / 255))
-                    Text("\(timeRemaining)s")
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
-                        .foregroundStyle(timeRemaining <= 10 ? Color(red: 255 / 255, green: 120 / 255, blue: 120 / 255) : .white)
-                }
-
-                Spacer()
-
-                Text("60s Daily Challenge")
-                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(Color(red: 194 / 255, green: 192 / 255, blue: 218 / 255))
-            }
-
-            GeometryReader { geo in
-                let width = geo.size.width
-                let progress = CGFloat(duration - timeRemaining) / CGFloat(max(duration, 1))
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.12))
-                        .frame(height: 6)
-
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 160 / 255, green: 130 / 255, blue: 255 / 255),
-                                    Color(red: 90 / 255, green: 200 / 255, blue: 255 / 255)
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: max(6, width * progress), height: 6)
-                        .animation(.linear(duration: 1.0), value: timeRemaining)
-                }
-            }
-            .frame(height: 6)
-        }
-        .padding(.top, 10)
-        .padding(.bottom, 6)
-    }
-
     private func advanceWord() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        wordsCompleted += 1
-        onWordsCompletedCount?(wordsCompleted)
-        if loopPrompts {
-            currentWordIndex = (currentWordIndex + 1) % promptCount
-        } else if currentWordIndex + 1 < promptCount {
+        if currentWordIndex + 1 < promptCount {
             currentWordIndex += 1
         } else {
             finishPractice()
@@ -1318,7 +1233,6 @@ public struct SpeakPracticeScreen: View {
 
     private func finishPractice() {
         advanceTask?.cancel()
-        sessionTimerTask?.cancel()
         isListening = false
         onFinish()
     }

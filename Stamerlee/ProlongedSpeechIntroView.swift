@@ -569,9 +569,8 @@ public struct ProlongedSpeechIntroView: View {
                 speakTask = Task { @MainActor in
                     var hasDetectedSpeech = false
                     var silentTicks = 0
-                    let maxTicks = 80
 
-                    for _ in 0..<maxTicks {
+                    while !Task.isCancelled && isListening && step == .practice {
                         try? await Task.sleep(for: .milliseconds(100))
                         guard !Task.isCancelled, isListening, step == .practice else { return }
 
