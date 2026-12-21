@@ -57,7 +57,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     private var ambienceTask: Task<Void, Never>?
     private var currentTurnAudioFile: AVAudioFile?
     private var currentTurnURL: URL?
-    private var recordedTurnURLs: [URL] = []
+    public private(set) var recordedTurnURLs: [URL] = []
     private var audioEngine: AVAudioEngine?
     private var hasInstalledTap: Bool = false
     private var speechRecognizer: SFSpeechRecognizer? = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
@@ -1479,6 +1479,10 @@ public struct DialSceneView: View {
     @State private var stage: Stage
     @State private var engine = DialSceneConversationEngine()
     @State private var selectedAnalysisWords: Set<String> = []
+    @State private var isAnalyzingSpeech = false
+    @State private var computedScoreText: String?
+    @State private var speechAnalysisSubtitle: String?
+    @State private var detectedWordsInSession: [String] = []
 
     private enum Stage {
         case intro
@@ -1493,10 +1497,6 @@ public struct DialSceneView: View {
         ("Checking into a Hotel", "Build confidence checking in.", "building.2.fill"),
         ("At a Hair Salon", "Practice common salon phrases.", "scissors"),
         ("At a Grocery Store", "Practice asking for items.", "basket.fill")
-    ]
-
-    private let sampleWords = [
-        "Medium", "Latte", "Vanilla", "Special", "Order", "Whole", "Please", "Morning"
     ]
 
     public init(state: AppState) {
@@ -1729,11 +1729,17 @@ public struct DialSceneView: View {
                 )
 
                 ZStack {
-                    if engine.userTurnCount >= 1 {
+                    if isAnalyzingSpeech {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .tint(.white)
+                            Text("Analyzing your speech...")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                        }
+                    } else if engine.userTurnCount >= 1 {
                         PrimaryActionButton(title: "Finish") {
-                            engine.stopAllAudio()
-                            state.completeDialScene()
-                            stage = .analysis
+                            Task { await finishAndAnalyze() }
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
@@ -1773,14 +1779,76 @@ public struct DialSceneView: View {
         }
     }
 
+    @MainActor
+    private func finishAndAnalyze() async {
+        engine.stopAllAudio()
+        let urls = engine.recordedTurnURLs
+        if !urls.isEmpty {
+            isAnalyzingSpeech = true
+            var allSessionWords: [String] = []
+            var seenWords = Set<String>()
+            var totalWordsSpoken = 0
+            var totalEvents = 0
+            var anySucceeded = false
+
+            for url in urls {
+                if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: url) {
+                    anySucceeded = true
+                    totalEvents += result.summary.stutterEvents
+                    totalWordsSpoken += result.transcript.count
+                    let newWords = state.recordDetectedStutterWords(from: result)
+                    for word in newWords {
+                        let key = word.lowercased()
+                        if !seenWords.contains(key) {
+                            seenWords.insert(key)
+                            allSessionWords.append(word)
+                        }
+                    }
+                }
+                try? FileManager.default.removeItem(at: url)
+            }
+
+            detectedWordsInSession = allSessionWords
+            if anySucceeded {
+                let smooth = AppState.smoothScore(
+                    stutteredWordCount: allSessionWords.count,
+                    totalWordsSpoken: totalWordsSpoken
+                )
+                computedScoreText = String(format: "%.1f", smooth)
+                if totalWordsSpoken == 0 {
+                    speechAnalysisSubtitle = "No speech detected during this session."
+                } else if !allSessionWords.isEmpty {
+                    speechAnalysisSubtitle = "Stuttered words (\(allSessionWords.count)/\(max(totalWordsSpoken, allSessionWords.count)) words) added to BeatBuddy:"
+                } else {
+                    speechAnalysisSubtitle = "No stutters detected (\(totalEvents) events). Great fluency!"
+                }
+            } else {
+                computedScoreText = "0.0"
+                speechAnalysisSubtitle = "Unable to calculate score. Start the stutter API server to analyze fluency."
+            }
+            isAnalyzingSpeech = false
+        } else {
+            computedScoreText = "0.0"
+            speechAnalysisSubtitle = "No speech detected during this session."
+        }
+
+        let finalScore = Double(computedScoreText ?? "0.0") ?? 0.0
+        state.recordExerciseScore(.dialScene, score: finalScore)
+        state.completeDialScene()
+        withAnimation(.easeInOut(duration: 0.25)) {
+            stage = .analysis
+        }
+    }
+
     private var analysisView: some View {
-        ExerciseAnalysisSkeletonView(
-            scoreText: "8.4",
+        let scoreVal = Double(computedScoreText ?? "0.0") ?? 0.0
+        return ExerciseAnalysisSkeletonView(
+            scoreText: computedScoreText ?? "0.0",
             maxScoreText: "/ 10",
-            subtitle: "Great job completing your conversation session!",
-            affirmation: "Great progress today!",
-            wordsList: engine.practicedWords.isEmpty ? sampleWords : engine.practicedWords,
-            selectedWords: $selectedAnalysisWords,
+            subtitle: speechAnalysisSubtitle ?? "Unable to calculate score.",
+            affirmation: scoreVal > 0 ? "Great progress today!" : "Try again whenever you're ready!",
+            wordsList: detectedWordsInSession,
+            selectedWords: $state.beatBuddySelectedWords,
             onDone: {
                 state.navigate(to: .homeDashboard)
             }

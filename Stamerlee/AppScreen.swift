@@ -78,15 +78,6 @@ public enum ExerciseDetailType: String, CaseIterable, Identifiable, Hashable {
         case .narration: return "IconMirrorNarration"
         }
     }
-
-    public var defaultHighScore: Double {
-        switch self {
-        case .pictureDescription: return 9.6
-        case .prolongedSpeech: return 8.5
-        case .dialScene: return 7.8
-        case .narration: return 8.9
-        }
-    }
 }
 
 // MARK: - App State (Modern @Observable)

@@ -165,22 +165,11 @@ public struct NarrationPracticeView: View {
         isGeneratingQuestion = false
     }
 
-    private var scoreText: String {
-        switch difficulty {
-        case "Hard":
-            return "8.1"
-        case "Medium":
-            return "8.7"
-        default:
-            return "9.3"
-        }
-    }
-
     private var analysisView: some View {
         ExerciseAnalysisSkeletonView(
-            scoreText: computedScoreText ?? scoreText,
+            scoreText: computedScoreText ?? "0.0",
             maxScoreText: "/ 10",
-            subtitle: speechAnalysisSubtitle ?? "Great job completing your narration session!",
+            subtitle: speechAnalysisSubtitle ?? "Unable to calculate score.",
             wordsList: detectedWordsInSession,
             selectedWords: $state.beatBuddySelectedWords,
             onDone: {
@@ -238,7 +227,7 @@ public struct NarrationPracticeView: View {
                 }
             } catch {
                 computedScoreText = "0.0"
-                speechAnalysisSubtitle = "Session complete! (Start the stutter API server to analyze fluency.)"
+                speechAnalysisSubtitle = "Unable to calculate score. Start the stutter API server to analyze fluency."
             }
             try? FileManager.default.removeItem(at: url)
             recordedAudioURL = nil
