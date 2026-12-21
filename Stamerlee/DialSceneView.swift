@@ -1125,6 +1125,13 @@ public struct DialSceneIntroView: View {
             Spacer()
 
             VStack(spacing: 14) {
+                UniversalMicrophoneButton(
+                    isListening: introEngine.isListening,
+                    disabled: introEngine.isBotThinking || introEngine.isBotSpeaking
+                ) {
+                    introEngine.toggleMicrophone()
+                }
+
                 if hasPermissionIssue {
                     DialGlassActionButton(title: "Continue") {
                         introEngine.stopAllAudio()

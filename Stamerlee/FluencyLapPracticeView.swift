@@ -179,6 +179,8 @@ private struct FluencyLapHandsFreeView: View {
     @State private var timerTask: Task<Void, Never>?
     @State private var detector = ContinuousWordDetector()
     @State private var matchedWordOffset = 0
+    @State private var isListening = false
+    @State private var hasStartedTimer = false
     @State private var statusMessage: String?
 
     init(
@@ -251,6 +253,16 @@ private struct FluencyLapHandsFreeView: View {
 
                 Spacer(minLength: 24)
 
+                UniversalMicrophoneButton(isListening: isListening, disabled: false) {
+                    toggleMic()
+                }
+                .padding(.bottom, 12)
+
+                Text(isListening ? "Listening... speak the word" : (wordsCompleted == 0 ? "Tap mic to speak the first word" : "Tap mic to speak the next word"))
+                    .font(.system(size: 13.5, weight: .regular, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.bottom, 16)
+
                 PrimaryActionButton(title: "Finish") {
                     finishSession()
                 }
@@ -261,9 +273,6 @@ private struct FluencyLapHandsFreeView: View {
             .padding(.top, 8)
         }
         .preferredColorScheme(.dark)
-        .onAppear {
-            startSession()
-        }
         .onDisappear {
             stopSession()
         }
@@ -317,9 +326,18 @@ private struct FluencyLapHandsFreeView: View {
         .padding(.bottom, 6)
     }
 
-    private func startSession() {
+    private func toggleMic() {
+        if isListening {
+            stopListeningOnly()
+        } else {
+            startListeningForWord()
+        }
+    }
+
+    private func startTimerIfNeeded() {
+        guard !hasStartedTimer else { return }
+        hasStartedTimer = true
         timeRemaining = durationSeconds
-        matchedWordOffset = 0
         timerTask?.cancel()
         timerTask = Task { @MainActor in
             while timeRemaining > 0 && !Task.isCancelled {
@@ -331,6 +349,14 @@ private struct FluencyLapHandsFreeView: View {
                 finishSession()
             }
         }
+    }
+
+    private func startListeningForWord() {
+        startTimerIfNeeded()
+        matchedWordOffset = 0
+        statusMessage = nil
+        isListening = true
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
         Task { @MainActor in
             do {
@@ -343,14 +369,21 @@ private struct FluencyLapHandsFreeView: View {
                     }
                 )
             } catch {
+                isListening = false
                 statusMessage = "Enable Microphone & Speech Recognition in Settings."
             }
         }
     }
 
+    private func stopListeningOnly() {
+        isListening = false
+        detector.stop()
+    }
+
     private func stopSession() {
         timerTask?.cancel()
         timerTask = nil
+        isListening = false
         detector.stop()
     }
 
@@ -360,6 +393,7 @@ private struct FluencyLapHandsFreeView: View {
     }
 
     private func handleTranscriptUpdate(_ transcript: String) {
+        guard isListening else { return }
         let target = Self.normalize(currentWord)
         guard !target.isEmpty else { return }
 
@@ -373,7 +407,8 @@ private struct FluencyLapHandsFreeView: View {
         for idx in matchedWordOffset..<spokenTokens.count {
             if Self.matches(spokenTokens[idx], target: target) {
                 matchedWordOffset = idx + 1
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                stopListeningOnly()
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 withAnimation(.easeInOut(duration: 0.16)) {
                     wordsCompleted += 1
                     currentWordIndex += 1

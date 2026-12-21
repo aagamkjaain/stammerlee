@@ -284,15 +284,22 @@ public struct ProlongedSpeechIntroView: View {
 
             Spacer()
 
-            Text(isCheckingAlignment ? "Checking your speech..." : (isListening ? "Mic is open — stretch \"\(demoCanonicalWord)\" slowly" : "Starting microphone..."))
+            UniversalMicrophoneButton(isListening: isListening, disabled: isCheckingAlignment) {
+                if isListening {
+                    speakTask?.cancel()
+                    stopDemoRecordingAndCheck()
+                } else {
+                    startDemoListening()
+                }
+            }
+
+            Text(isCheckingAlignment ? "Checking your speech..." : (isListening ? "Listening... tap mic when done" : "Tap mic to speak"))
                 .font(.system(size: 14, weight: .regular, design: .rounded))
                 .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
+                .padding(.top, 16)
                 .padding(.bottom, 48)
-        }
-        .onAppear {
-            startDemoListening()
         }
         .onDisappear {
             speakTask?.cancel()
@@ -626,10 +633,6 @@ public struct ProlongedSpeechIntroView: View {
                 } else {
                     failedAttempts += 1
                     alignmentFeedback = "\(res.feedback) (\(Int(res.maxVowelMs))ms start)"
-                    try? await Task.sleep(for: .milliseconds(800))
-                    if step == .practice {
-                        startDemoListening()
-                    }
                 }
             } catch {
                 failedAttempts += 1

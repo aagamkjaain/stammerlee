@@ -243,15 +243,30 @@ public struct NarrationIntroView: View {
 
             Spacer()
 
-            Text(isListening ? "Mic is open — speak naturally for a few seconds" : "Starting microphone...")
+            UniversalMicrophoneButton(isListening: isListening, disabled: false) {
+                if isListening {
+                    demoListenTask?.cancel()
+                    demoListenTask = nil
+                    if let url = audioRecorder.stopRecording() {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                    withAnimation(.spring(response: 0.65, dampingFraction: 0.8)) {
+                        isListening = false
+                        pulseMic = false
+                        goToStep(.wellDone)
+                    }
+                } else {
+                    startHandsFreeDemo()
+                }
+            }
+
+            Text(isListening ? "Listening... tap mic when done" : "Tap mic to speak")
                 .font(.system(size: 14, weight: .regular, design: .rounded))
                 .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
+                .padding(.top, 14)
                 .padding(.bottom, 48)
-        }
-        .onAppear {
-            startHandsFreeDemo()
         }
         .onDisappear {
             demoListenTask?.cancel()
