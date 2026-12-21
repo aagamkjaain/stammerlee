@@ -31,6 +31,7 @@ public struct PictureDescriptionEasyView: View {
 
     public init(state: AppState) {
         self.state = state
+        _payload = State(initialValue: state.prefetchedPictureDescription)
     }
 
     public var body: some View {
@@ -63,6 +64,30 @@ public struct PictureDescriptionEasyView: View {
                     state.navigate(to: .homeDashboard, forward: false)
                 }
                 Spacer()
+                if currentQuestionIndex > 0 && !isAnalyzingSpeech {
+                    Button {
+                        if isListening {
+                            isListening = false
+                            liveRecorder.cancel()
+                        }
+                        liveTranscript = ""
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            currentQuestionIndex = max(0, currentQuestionIndex - 1)
+                        }
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(Color.white.opacity(0.14))
+                                .frame(width: 38, height: 38)
+
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .buttonStyle(.haptic)
+                    .accessibilityLabel("Retry previous question")
+                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 16)
@@ -87,62 +112,17 @@ public struct PictureDescriptionEasyView: View {
 
             if let questions = payload?.questionResult.questions, !questions.isEmpty {
                 let safeIndex = min(currentQuestionIndex, questions.count - 1)
-                VStack(spacing: 8) {
-                    Text(questions[safeIndex])
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.black)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity)
-
-                    if questions.count > 1 {
-                        HStack {
-                            Text("Question \(safeIndex + 1) of \(questions.count)")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.black.opacity(0.6))
-
-                            Spacer()
-
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    currentQuestionIndex = (safeIndex + 1) % questions.count
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(safeIndex + 1 < questions.count ? "Follow-up" : "First Question")
-                                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                                    Image(systemName: "arrow.right")
-                                        .font(.system(size: 11, weight: .bold))
-                                }
-                                .foregroundStyle(StamerleeTheme.primaryBlue)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .padding(.horizontal, 24)
-                .padding(.top, 14)
-            }
-
-            Spacer(minLength: 10)
-
-            if isListening || !liveTranscript.isEmpty {
-                Text(liveTranscript.isEmpty ? "Listening..." : "\"\(liveTranscript)\"")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.9))
+                Text(questions[safeIndex])
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
-                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color.white.opacity(0.1))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(.horizontal, 24)
-                    .padding(.bottom, 10)
+                    .padding(.top, 28)
             }
+
+            Spacer(minLength: 16)
 
             PulsingMicrophoneButton(isListening: $isListening) {
                 toggleRecording()
