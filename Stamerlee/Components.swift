@@ -89,13 +89,19 @@ public struct PrimaryActionButton: View {
     public var body: some View {
         Group {
             if #available(iOS 26.0, *) {
-                Button(action: action) { label }
+                Button {
+                    AppSoundEffectPlayer.shared.play("normalclick")
+                    action()
+                } label: { label }
                     .buttonStyle(.glass(.regular.tint(StamerleeTheme.primaryBlue).interactive()))
                     .buttonBorderShape(.capsule)
                     .frame(width: compact ? 300 : 356, height: compact ? 36 : 42)
                     .disabled(!isEnabled || isLoading)
             } else {
-                Button(action: action) { label }
+                Button {
+                    AppSoundEffectPlayer.shared.play("normalclick")
+                    action()
+                } label: { label }
                     .buttonStyle(PopSpringButtonStyle(isEnabled: isEnabled && !isLoading))
                     .frame(width: compact ? 300 : 356, height: compact ? 36 : 42)
                     .disabled(!isEnabled || isLoading)
@@ -252,7 +258,10 @@ public struct BackNavButton: View {
     }
     
     public var body: some View {
-        Button(action: action) {
+        Button {
+            AppSoundEffectPlayer.shared.play("normalclick")
+            action()
+        } label: {
             ZStack {
                 Circle()
                     .fill(Color.white.opacity(0.14))
@@ -348,7 +357,10 @@ public struct UniversalMicrophoneButton: View {
     }
 
     public var body: some View {
-        Button(action: action) {
+        Button {
+            AppSoundEffectPlayer.shared.play("normalclick")
+            action()
+        } label: {
             ZStack {
                 // Outer audio wave ripple
                 Circle()
@@ -447,7 +459,10 @@ public struct GlassCloseButton: View {
     }
 
     public var body: some View {
-        Button(action: action) {
+        Button {
+            AppSoundEffectPlayer.shared.play("normalclick")
+            action()
+        } label: {
             ZStack {
                 Circle()
                     .fill(Color.white.opacity(0.14))
@@ -1087,6 +1102,99 @@ public struct BackgroundImagesDecorationView: View {
         } else {
             Image("bottomimage")
                 .resizable()
+        }
+    }
+}
+
+// MARK: - Pre-Exercise 3-2-1 Countdown Wrapper
+/// Displays a 3, 2, 1 countdown with a quiet-environment prompt and soft audio ticks before showing `content`.
+public struct ExerciseWithCountdown<Content: View>: View {
+    @ViewBuilder private let content: () -> Content
+    @State private var isReady = false
+    @State private var countdownValue = 3
+    @State private var isNumberVisible = false
+    @State private var countdownTask: Task<Void, Never>?
+
+    public init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    public var body: some View {
+        Group {
+            if isReady {
+                content()
+                    .transition(.opacity)
+            } else {
+                ZStack {
+                    StamerleeTheme.backgroundDark
+                        .ignoresSafeArea()
+
+                    BackgroundImagesDecorationView()
+
+                    VStack(spacing: 16) {
+                        Spacer()
+
+                        Text("Starting in")
+                            .font(.system(size: 20, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color(red: 194 / 255, green: 192 / 255, blue: 218 / 255))
+
+                        Text("\(countdownValue)")
+                            .font(.system(size: 96, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .scaleEffect(isNumberVisible ? 1 : 0.55)
+                            .opacity(isNumberVisible ? 1 : 0)
+
+                        HStack(spacing: 8) {
+                            Image(systemName: "ear.and.waveform")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(StamerleeTheme.accentPurpleLight)
+                            Text("Sit in a quiet place for better results")
+                                .font(.system(size: 14.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .padding(.top, 12)
+
+                        Spacer()
+                    }
+                    .padding(.horizontal, 24)
+                }
+                .preferredColorScheme(.dark)
+                .onAppear {
+                    startCountdown()
+                }
+                .onDisappear {
+                    countdownTask?.cancel()
+                }
+            }
+        }
+    }
+
+    private func startCountdown() {
+        countdownTask?.cancel()
+        countdownTask = Task { @MainActor in
+            for value in stride(from: 3, through: 1, by: -1) {
+                countdownValue = value
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.56)) {
+                    isNumberVisible = true
+                }
+
+                try? await Task.sleep(nanoseconds: 820_000_000)
+                guard !Task.isCancelled else { return }
+
+                withAnimation(.easeOut(duration: 0.18)) {
+                    isNumberVisible = false
+                }
+
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                guard !Task.isCancelled else { return }
+            }
+
+            withAnimation(.easeInOut(duration: 0.25)) {
+                isReady = true
+            }
         }
     }
 }

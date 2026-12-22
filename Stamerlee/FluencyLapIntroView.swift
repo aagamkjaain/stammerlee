@@ -101,6 +101,19 @@ public struct FluencyLapIntroView: View {
                 .foregroundStyle(.white)
                 .scaleEffect(isCountdownNumberVisible ? 1 : 0.55)
                 .opacity(isCountdownNumberVisible ? 1 : 0)
+
+            HStack(spacing: 8) {
+                Image(systemName: "ear.and.waveform")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(StamerleeTheme.accentPurpleLight)
+                Text("Sit in a quiet place for better results")
+                    .font(.system(size: 14.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.08), in: Capsule())
+            .padding(.top, 12)
         }
         .frame(maxWidth: .infinity)
     }
