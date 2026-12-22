@@ -214,6 +214,7 @@ public struct ProfileView: View {
                             withAnimation {
                                 state.profileAvatarData = nil
                             }
+                            state.saveProgressState()
                         } label: {
                             Label("Remove Photo", systemImage: "trash")
                         }
@@ -311,6 +312,7 @@ public struct ProfileView: View {
                 state.profileAvatarData = data
             }
             state.profileAvatarStyle = 0
+            state.saveProgressState()
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         }
     }
@@ -349,6 +351,8 @@ public struct ProfileView: View {
         let trimmed = tempName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             state.profileName = trimmed
+            state.userName = trimmed
+            state.saveProgressState()
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {

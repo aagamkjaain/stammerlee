@@ -226,7 +226,7 @@ enum ProlongedSpeechAPIService {
                 ProlongedSpeechPrompt(display: stretchInitialSound(in: $0, repeatCount: 3), canonical: $0)
             }
         default:
-            let words = try await fetchRandomWords(count: 8)
+            let words = try await fetchRandomWords(count: 10)
             return words.map {
                 ProlongedSpeechPrompt(display: stretchInitialSound(in: $0, repeatCount: 4), canonical: $0)
             }

@@ -1147,9 +1147,9 @@ public struct SpeakPracticeScreen: View {
                 .foregroundStyle(.white)
 
             HStack(spacing: 7) {
-                ForEach(0..<min(promptCount, 8), id: \.self) { index in
+                ForEach(0..<min(promptCount, 10), id: \.self) { index in
                     Circle()
-                        .fill(index == currentWordIndex % min(promptCount, 8) ? .white : Color(red: 80 / 255, green: 79 / 255, blue: 111 / 255))
+                        .fill(index == currentWordIndex % min(promptCount, 10) ? .white : Color(red: 80 / 255, green: 79 / 255, blue: 111 / 255))
                         .frame(width: 7, height: 7)
                 }
             }
