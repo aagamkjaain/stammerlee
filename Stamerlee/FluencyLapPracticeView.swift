@@ -645,8 +645,9 @@ private struct FluencyLapHandsFreeView: View {
             defer { isFetchingMore = false }
             if let more = await fetchMoreWords(), !more.isEmpty {
                 let existing = Set(wordPool.map { $0.lowercased() })
-                let fresh = more.filter { !existing.contains($0.lowercased()) }
-                wordPool.append(contentsOf: fresh.isEmpty ? more : fresh)
+                let valid = more.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 }
+                let fresh = valid.filter { !existing.contains($0.lowercased()) }
+                wordPool.append(contentsOf: fresh.isEmpty ? valid : fresh)
             }
         }
     }

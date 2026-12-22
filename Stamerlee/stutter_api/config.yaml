@@ -78,7 +78,7 @@ inference:
     backend: faster-whisper  # "faster-whisper", "whisperx", or "wav2vec2-ctc"
     model_size: base
     language: en
-    initial_prompt: ""
+    initial_prompt: "Um, I I I was, uh, going to the the store, and I— I couldn't say it."
     device: auto
     compute_type: auto
   alignment:
