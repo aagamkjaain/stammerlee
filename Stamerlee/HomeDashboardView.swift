@@ -362,9 +362,9 @@ public struct HomeDashboardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            // 7-Day Practice Streak Row
+            // 7-Day Practice Streak Row (starts from the weekday the account was created)
             HStack(spacing: 4) {
-                ForEach(Array(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].enumerated()), id: \.offset) { index, day in
+                ForEach(Array(state.dailyChallengeWeekdays.enumerated()), id: \.offset) { index, day in
                     let completedDays = min(max(state.currentStreakDays, 0), 7)
                     let isCurrent = completedDays > 0 && index == completedDays - 1
 

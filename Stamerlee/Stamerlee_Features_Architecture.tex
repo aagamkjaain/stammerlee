@@ -1,0 +1,224 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    urlcolor=blue!60!black,
+    pdftitle={Stamerlee: Feature Architecture, APIs, and Score Calculations},
+    pdfauthor={Stamerlee Engineering}
+}
+
+\title{\textbf{Stamerlee: Feature Architecture, APIs, and Score Calculations}}
+\author{Technical Reference}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+% ==============================================================================
+\section{System Overview and Shared Backend (\texttt{stutter\_api})}
+% ==============================================================================
+
+Stamerlee is a SwiftUI iOS speech-fluency application backed by a local Python FastAPI service (\texttt{stutter\_api/api.py}) for ML-based disfluency detection, forced phoneme/word alignment, and neural text-to-speech. On-device Apple frameworks (\texttt{AVFoundation}, \texttt{Speech}, \texttt{Vision}, and \texttt{FoundationModels}) handle audio/video capture, live transcription, image understanding, and conversational prompt generation.
+
+\subsection{Shared Backend Endpoints (\texttt{stutter\_api})}
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{\texttt{POST /analyze} --- Stutter Detection \& Word Alignment} (\texttt{api.py}, \texttt{detect.py}, \texttt{config.yaml})
+    \begin{itemize}
+        \item \textbf{Voice Activity Detection (VAD):} Silero VAD (\texttt{vad\_threshold: 0.3}) segments active speech chunks before classification.
+        \item \textbf{Disfluency Classifier:} \texttt{facebook/wav2vec2-base} fine-tuned checkpoint (\texttt{checkpoints/best.pt}, auto-downloaded from Hugging Face \texttt{aagamkjaain/stamerlee-stutter-detector} if missing). Audio is scanned with \texttt{3.0\,s} sliding windows (\texttt{hop\_sec: 0.75}, \texttt{wrap}-padded for short chunks) at \texttt{frame\_resolution\_sec: 0.1} using \texttt{mean} probability aggregation.
+        \item \textbf{Post-Processing (\texttt{timeline.py}):} Per-class thresholds (\texttt{thresholds.json}) are applied with \texttt{median\_filter\_frames: 3}, minimum event duration \texttt{min\_event\_duration\_sec: 0.35}, gap merging \texttt{merge\_gap\_sec: 0.15}, and cross-class non-maximum suppression (NMS) at $\ge 0.5$ overlap.
+        \item \textbf{ASR \& Word Alignment (\texttt{asr.py}, \texttt{alignment.py}):} \texttt{faster-whisper} (\texttt{base} model, \texttt{language: en}, \texttt{vad\_filter=True}, disfluent \texttt{initial\_prompt}) produces word-level timestamps. \texttt{align\_events\_to\_words} drops pure silence events outside transcript bounds and augments transcript-level \texttt{WordRep} and \texttt{SoundRep} detections.
+    \end{itemize}
+
+    \item \textbf{\texttt{POST /align-prolonged} --- Prolonged Speech CTC Alignment} (\texttt{api.py}, \texttt{aligner.py})
+    \begin{itemize}
+        \item \textbf{Model:} \texttt{torchaudio.pipelines.WAV2VEC2\_ASR\_BASE\_960H} CTC acoustic model with \texttt{torchaudio.functional.forced\_align} and \texttt{merge\_tokens}.
+        \item \textbf{Silence & Transcript Gates:} Rejects audio with RMS energy $< 0.002$ (returns \texttt{score: 4.0}, \texttt{is\_prolonged: false}). Decodes greedy CTC output, collapses repeats (\texttt{\_collapse\_repeats}), and checks \texttt{SequenceMatcher} similarity ($< 0.45$ returns \texttt{score: 4.0}, \texttt{is\_prolonged: false}).
+        \item \textbf{Onset Progression Metric:} Measures front-of-word duration across the initial 1--2 phoneme spans (including CTC blank frames) to compute \texttt{onset\_ms} per word and \texttt{max\_onset\_ms} across the utterance.
+    \end{itemize}
+
+    \item \textbf{\texttt{POST /tts} --- Neural Text-to-Speech} (\texttt{api.py}, \texttt{tts.py})
+    \begin{itemize}
+        \item \textbf{Model:} Kokoro ONNX (\texttt{af\_heart} default voice) returning synthesized \texttt{audio/wav} streams.
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Shared Fluency Score Formula (\texttt{AppState.smoothScore})}
+Used by \textbf{Picture Description}, \textbf{Narration}, and \textbf{Dial Scene} (\texttt{AppScreen.swift}):
+\begin{equation}
+    \text{Score}_{\text{smooth}} = \begin{cases}
+        0.0 & \text{if } W_{\text{total}} = 0 \\
+        \dfrac{\operatorname{round}\!\left(10 \cdot \max\!\left(0.0,\; 1.0 - \min\!\left(1.0,\; \dfrac{W_{\text{stuttered}}}{W_{\text{total}}}\right)\right) \cdot 10\right)}{10} & \text{if } W_{\text{total}} > 0
+    \end{cases}
+\end{equation}
+where $W_{\text{total}}$ is the number of words spoken and $W_{\text{stuttered}}$ is the number of distinct stuttered words identified by \texttt{POST /analyze}. The score ranges from $0.0$ to $10.0$ (rounded to one decimal place).
+
+% ==============================================================================
+\section{Exercise Features}
+% ==============================================================================
+
+\subsection{Prolonged Speech (\texttt{ProlongedPracticeView.swift})}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{APIs \& Technologies:}
+    \begin{itemize}
+        \item \texttt{ProlongedSpeechAPIService} for loading Word, Sentence, and Paragraph prompts.
+        \item \texttt{SpeakPracticeScreen} (\texttt{AVAudioRecorder} / audio capture) for per-prompt recording.
+        \item \texttt{StutterDetectorClient.alignProlongedAudio} $\rightarrow$ \texttt{POST /align-prolonged} (\texttt{WAV2VEC2\_ASR\_BASE\_960H} CTC forced alignment).
+    \end{itemize}
+    \item \textbf{How It Is Used:}
+    \begin{itemize}
+        \item Users practice stretching the opening sound of each prompt. Each recorded attempt is sent to \texttt{/align-prolonged} with its canonical target text.
+        \item A word/utterance passes (\texttt{is\_prolonged == true}) when $\text{max\_onset\_ms} \ge 240.0\text{ ms}$.
+        \item Failed attempts increment \texttt{currentPromptAttempts[index]}. Skipped prompts record their words via \texttt{state.recordDifficultWords(words)}.
+    \end{itemize}
+    \item \textbf{Analysis \& Score Calculation:}
+    \begin{itemize}
+        \item \emph{Per-utterance alignment score} (\texttt{aligner.py}):
+        \[
+            \text{onset\_ratio} = \min\!\left(\frac{\text{max\_onset\_ms}}{420.0},\; 1.0\right), \qquad
+            \text{utterance\_score} = \operatorname{round}\!\left(\min\!\left(9.8,\; \max\!\left(4.0,\; 5.0 + 4.8 \cdot \text{onset\_ratio}\right)\right), 1\right)
+        \]
+        \item \emph{Session score} (\texttt{ProlongedPracticeView.swift}): Each passed prompt $i$ earns credit based on prior failed attempts $f_i$:
+        \[
+            c_i = \max\!\left(0.55,\; 1.0 - 0.15 \cdot f_i\right)
+        \]
+        If no prompts were passed or attempted, the session score is $0.0$. Otherwise, with $N = \max(\text{total prompts}, 1)$:
+        \[
+            \text{Score}_{\text{prolonged}} = \frac{\operatorname{round}\!\left(10 \cdot \min\!\left(10.0,\; \max\!\left(0.0,\; \dfrac{\sum_i c_i}{N} \cdot 10.0\right)\right)\right)}{10}
+        \]
+    \end{itemize}
+\end{itemize}
+
+\subsection{Daily Challenge (\texttt{FluencyLapPracticeView.swift})}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{APIs \& Technologies:}
+    \begin{itemize}
+        \item \texttt{ProlongedSpeechAPIService.fetchRandomWords} (Datamuse API with random-word fallback) combined with \texttt{buildTopStutterAndSimilarWords} (user's difficult words filtered to length $\ge 3$ and excluding function words).
+        \item \texttt{AVAudioEngine} + Apple \texttt{SFSpeechRecognizer} for live per-word speech recognition and word-match gating.
+        \item \texttt{StutterDetectorClient.analyzeAudio} (\texttt{POST /analyze}) for Whisper transcript fallback and background per-word stutter verification.
+    \end{itemize}
+    \item \textbf{How It Is Used:}
+    \begin{itemize}
+        \item A 60-second timed challenge displays one target word at a time. The user opens the mic, speaks the displayed word, and advances only when the recognized speech matches the target word (with Whisper \texttt{/analyze} fallback if live ASR does not match).
+        \item Each completed word's audio segment (\texttt{dc-word-*.wav}) is checked in the background via \texttt{POST /analyze} to determine whether any stutter events occurred.
+    \end{itemize}
+    \item \textbf{Analysis \& Score Calculation:}
+    \begin{itemize}
+        \item \textbf{No $/10$ numeric score is assigned.}
+        \item Background verification counts a spoken word as fluent if $\text{stutterEvents} = 0$ in its \texttt{/analyze} result, incrementing \texttt{fluentWordsCount}.
+        \item The final summary reports \texttt{fluentWordsCount} fluent words out of \texttt{spokenWordsCount} total words spoken within the 60-second window.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Picture Description (\texttt{PictureDescriptionEasyView.swift})}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{APIs \& Technologies:}
+    \begin{itemize}
+        \item \texttt{UnsplashImageService} (Unsplash API) to fetch scene photographs.
+        \item Apple \texttt{Vision} + Apple \texttt{FoundationModels} (\texttt{OnDeviceImageQuestionGenerator}) to generate context-aware questions about the image.
+        \item \texttt{LiveSpeechRecorder} (\texttt{AVAudioEngine} + \texttt{SFSpeechRecognizer}) for continuous speech capture and live transcription.
+        \item \texttt{StutterDetectorClient.analyzeAudio} (\texttt{POST /analyze}) for disfluency detection.
+    \end{itemize}
+    \item \textbf{How It Is Used:}
+    \begin{itemize}
+        \item The user views the fetched image and answers generated prompts across the session. Users can also retry the current question from the top-right retry control.
+        \item Recorded audio is submitted to \texttt{POST /analyze} for word-aligned stutter detection.
+    \end{itemize}
+    \item \textbf{Analysis \& Score Calculation:}
+    \begin{itemize}
+        \item Uses \texttt{AppState.smoothScore(stutteredWordCount:totalWordsSpoken:)} on the $/analyze$ results, yielding a $0.0\text{--}10.0$ score alongside per-word stutter annotations and difficult-word tracking.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Dial Scene (\texttt{DialSceneView.swift})}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{APIs \& Technologies:}
+    \begin{itemize}
+        \item Apple \texttt{FoundationModels} (\texttt{LanguageModelSession}) to drive multi-turn roleplay dialogue and smoothly conclude the conversation in 2--3 minutes.
+        \item \texttt{POST /tts} (Kokoro ONNX) for AI voice synthesis, with \texttt{AVSpeechSynthesizer} as fallback.
+        \item Bundled \texttt{ambience.mp3} played via \texttt{AVAudioPlayer} (ducked from $0.06$ idle volume to $0.025$ while listening).
+        \item \texttt{AVAudioEngine} + \texttt{SFSpeechRecognizer} for live user speech capture, with \texttt{POST /analyze} (Whisper) fallback.
+        \item \texttt{StutterDetectorClient.analyzeAudio} (\texttt{POST /analyze}) across saved \texttt{recordedTurnURLs}.
+    \end{itemize}
+    \item \textbf{How It Is Used:}
+    \begin{itemize}
+        \item The user engages in a simulated phone/real-world conversation (e.g., ordering coffee) with ambient background audio and natural AI replies.
+        \item Each user turn is recorded to \texttt{recordedTurnURLs} and analyzed at the end of the conversation.
+    \end{itemize}
+    \item \textbf{Analysis \& Score Calculation:}
+    \begin{itemize}
+        \item Aggregates stuttered words and total spoken words across \texttt{recordedTurnURLs} via \texttt{POST /analyze} and computes the $0.0\text{--}10.0$ score using \texttt{AppState.smoothScore}.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Narration (\texttt{NarrationPracticeView.swift})}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{APIs \& Technologies:}
+    \begin{itemize}
+        \item \texttt{AVCaptureSession} (\texttt{SelfieCameraPreview} / \texttt{CameraPreviewView}) for front-camera video preview.
+        \item Apple \texttt{FoundationModels} for generating narration prompts.
+        \item \texttt{SpeechAudioRecorder} (\texttt{AVAudioRecorder}, \texttt{.m4a} at $16\text{ kHz}$) for audio capture.
+        \item \texttt{StutterDetectorClient.analyzeAudio} (\texttt{POST /analyze}) for disfluency analysis.
+    \end{itemize}
+    \item \textbf{How It Is Used:}
+    \begin{itemize}
+        \item The user narrates answers to on-screen prompts while viewing their front-camera feed. Recorded \texttt{.m4a} audio is analyzed by \texttt{POST /analyze}.
+    \end{itemize}
+    \item \textbf{Analysis \& Score Calculation:}
+    \begin{itemize}
+        \item Uses \texttt{AppState.smoothScore(stutteredWordCount:totalWordsSpoken:)} to produce a $0.0\text{--}10.0$ fluency score and word-level feedback.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Beat Buddy (\texttt{BeatBuddyViews.swift})}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{APIs \& Technologies:}
+    \begin{itemize}
+        \item \texttt{AppState.buildBeatBuddyWords()} to assemble practice words and sentences.
+        \item \texttt{SyllableHelper.split(\_:)} (whitespace splitting for sentences, \texttt{dictionary} lookup, hyphen splitting, and \texttt{ruleBasedSplit} heuristic fallback).
+        \item Continuous-clock metronome playing bundled \texttt{pop.mp3} via \texttt{AVAudioPlayer} at the user-selected BPM.
+    \end{itemize}
+    \item \textbf{How It Is Used:}
+    \begin{itemize}
+        \item Words and sentences are broken into highlighted syllables synchronized with the rhythmic metronome beat so the user paces speech syllable-by-syllable.
+    \end{itemize}
+    \item \textbf{Analysis \& Score Calculation:}
+    \begin{itemize}
+        \item \textbf{No numeric fluency score is calculated.} Completing the exercise calls \texttt{completeBeatBuddy()} to record session completion.
+    \end{itemize}
+\end{itemize}
+
+% ==============================================================================
+\section{Profile Summary and Weekly Progress Analytics}
+% ==============================================================================
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Storage (\texttt{AppScreen.swift}, \texttt{ProfileView.swift}, \texttt{ExerciseProgressDetailView.swift}):}
+    \begin{itemize}
+        \item Persists \texttt{appInstallDate} and \texttt{timestampedScoreHistory} (array of \texttt{ExerciseScoreEntry} records) locally on-device.
+    \end{itemize}
+    \item \textbf{Weekly Bucketing:}
+    \begin{itemize}
+        \item Each score entry is assigned to a 7-day week bucket relative to \texttt{appInstallDate} via \texttt{weekIndexSinceInstall}:
+        \[
+            \text{weekIndex} = \max\!\left(0,\; \left\lfloor \frac{\text{daysSinceInstall}}{7} \right\rfloor\right)
+        \]
+        \item \texttt{currentWeekAverageScore(for:)} and \texttt{weeklyAverageBuckets(for:)} compute the arithmetic mean of recorded scores within each week bucket for the Profile Summary and per-exercise progress charts.
+    \end{itemize}
+\end{itemize}
+
+\end{document}

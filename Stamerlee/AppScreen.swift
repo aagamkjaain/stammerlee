@@ -484,6 +484,15 @@ public final class AppState {
         return days / 7
     }
 
+    /// Returns the 7 short weekday labels starting from the weekday of `appInstallDate`.
+    public var dailyChallengeWeekdays: [String] {
+        let symbols = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let weekdayIndex = max(0, min(symbols.count - 1, Calendar.current.component(.weekday, from: appInstallDate) - 1))
+        return (0..<7).map { offset in
+            symbols[(weekdayIndex + offset) % 7]
+        }
+    }
+
     /// Computes the average score for `type` within the current week since app install.
     public func currentWeekAverageScore(for type: ExerciseDetailType) -> Double? {
         let currentWeek = weekIndexSinceInstall()
