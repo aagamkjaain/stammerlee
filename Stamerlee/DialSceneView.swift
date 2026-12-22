@@ -1505,7 +1505,9 @@ public struct DialSceneView: View {
             case .scenarios:
                 scenarioView
             case .conversation:
-                conversationView
+                ExerciseWithCountdown {
+                    conversationView
+                }
             case .analysis:
                 analysisView
             }

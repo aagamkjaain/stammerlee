@@ -543,6 +543,7 @@ private struct ExerciseRowCard: View {
 
 
 
+/// TipKit popover positioned above its anchor card without shifting surrounding layout.
 private struct FloatingAboveTipView<T: Tip>: View {
     let tip: T
     @State private var tipHeight: CGFloat = 112
@@ -572,6 +573,7 @@ private struct FloatingAboveTipView<T: Tip>: View {
     }
 }
 
+/// TipKit popover positioned below its anchor card without shifting surrounding layout.
 private struct FloatingBelowTipView<T: Tip>: View {
     let tip: T
     @State private var tipHeight: CGFloat = 112

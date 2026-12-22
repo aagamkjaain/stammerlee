@@ -347,6 +347,7 @@ public struct ProfileView: View {
         )
     }
 
+    /// Persists an edited display name and closes the inline name editor.
     private func commitName() {
         let trimmed = tempName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
@@ -622,6 +623,7 @@ public struct ProfileView: View {
         ]
     }
 
+    /// Returns `true` when the user has recorded at least one attempt or score for `type`.
     private func isExercisePerformed(_ type: ExerciseDetailType) -> Bool {
         switch type {
         case .prolongedSpeech:

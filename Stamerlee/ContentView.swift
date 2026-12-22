@@ -88,8 +88,15 @@ public struct ContentView: View {
                     FluencyLapIntroView(state: appState, startsWithCountdown: true)
                         .transition(.opacity)
                 case .fluencyLapPractice:
-                    FluencyLapPracticeView(state: appState)
+                    if appState.previousScreen == .fluencyLapCountdown {
+                        FluencyLapPracticeView(state: appState)
+                            .transition(slideTransition(for: appState.navigationDirection))
+                    } else {
+                        ExerciseWithCountdown {
+                            FluencyLapPracticeView(state: appState)
+                        }
                         .transition(slideTransition(for: appState.navigationDirection))
+                    }
                 case .prolongedSpeechIntro:
                     ProlongedSpeechIntroView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
@@ -97,8 +104,10 @@ public struct ContentView: View {
                     ProlongedSpeechDifficultyView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
                 case .prolongedPractice:
-                    ProlongedPracticeView(state: appState)
-                        .transition(.opacity)
+                    ExerciseWithCountdown {
+                        ProlongedPracticeView(state: appState)
+                    }
+                    .transition(.opacity)
                 case .prolongedAnalysis:
                     ProlongedAnalysisView(state: appState)
                         .transition(.opacity)
@@ -106,8 +115,10 @@ public struct ContentView: View {
                     PictureDescriptionIntroView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
                 case .pictureDescriptionPractice:
-                    PictureDescriptionEasyView(state: appState)
-                        .transition(slideTransition(for: appState.navigationDirection))
+                    ExerciseWithCountdown {
+                        PictureDescriptionEasyView(state: appState)
+                    }
+                    .transition(slideTransition(for: appState.navigationDirection))
                 case .dialSceneIntro:
                     DialSceneIntroView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
@@ -118,8 +129,10 @@ public struct ContentView: View {
                     NarrationIntroView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
                 case .narrationPractice:
-                    NarrationPracticeView(state: appState)
-                        .transition(slideTransition(for: appState.navigationDirection))
+                    ExerciseWithCountdown {
+                        NarrationPracticeView(state: appState)
+                    }
+                    .transition(slideTransition(for: appState.navigationDirection))
                 case .beatBuddyIntro:
                     BeatBuddyIntroView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
@@ -127,8 +140,10 @@ public struct ContentView: View {
                     BeatBuddyBPMView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
                 case .beatBuddyPractice:
-                    BeatBuddyPracticeView(state: appState)
-                        .transition(slideTransition(for: appState.navigationDirection))
+                    ExerciseWithCountdown {
+                        BeatBuddyPracticeView(state: appState)
+                    }
+                    .transition(slideTransition(for: appState.navigationDirection))
                 case .exerciseProgressDetail:
                     ExerciseProgressDetailView(state: appState)
                         .transition(slideTransition(for: appState.navigationDirection))
@@ -141,6 +156,7 @@ public struct ContentView: View {
                 value: appState.currentScreen
             )
 
+            // Keep HomeDashboardView mounted beneath ProfileView so scroll and animation state survive transitions
             Group {
                 if appState.currentScreen == .profile {
                     ProfileView(state: appState)
@@ -209,6 +225,8 @@ public struct ContentView: View {
         }
     }
 
+    // MARK: - Hero Avatar Transition
+    /// Animates the shared profile avatar smoothly between the Home Dashboard and Profile header slots.
     private func animateAvatarHero(to destinationSlot: ProfileAvatarSlot) {
         let targetFrame = destinationSlot == .home ? homeAvatarFrame : profileAvatarFrame
 

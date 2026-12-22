@@ -2,6 +2,8 @@ import SwiftUI
 import Speech
 import AVFoundation
 
+// MARK: - Daily Challenge Practice View
+/// Timed 60-second word-speaking challenge that verifies spoken words and checks fluency in the background.
 public struct FluencyLapPracticeView: View {
     @Bindable public var state: AppState
     @State private var showAnalysis: Bool = false
@@ -183,6 +185,8 @@ public struct FluencyLapPracticeView: View {
     }
 }
 
+// MARK: - Daily Challenge Hands-Free Session
+/// Active 60-second word prompt view with per-word mic gating, infinite word prefetching, and background stutter checks.
 private struct FluencyLapHandsFreeView: View {
     let durationSeconds: Int
     let fetchMoreWords: () async -> [String]?
@@ -701,6 +705,8 @@ private struct FluencyLapHandsFreeView: View {
     }
 }
 
+// MARK: - Word Speech Detector & Audio Slicer
+/// Streams microphone audio to `SFSpeechRecognizer` while writing per-word WAV slices for background stutter checks.
 @MainActor
 private final class ContinuousWordDetector {
     private var audioEngine: AVAudioEngine?
@@ -917,6 +923,8 @@ private final class ContinuousWordDetector {
     }
 }
 
+// MARK: - Shared Prolonged Speech Practice Screen
+/// Reusable prompt-by-prompt speaking view used by Prolonged Speech with vowel-stretch feedback.
 public struct SpeakPracticeScreen: View {
     let prompts: [String]
     let smallHeaderPrompts: [String]?

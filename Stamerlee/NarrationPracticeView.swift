@@ -246,6 +246,8 @@ public struct NarrationPracticeView: View {
     }
 }
 
+// MARK: - Front Camera Mirror Preview
+/// SwiftUI wrapper around `CameraPreviewView` so users can practice narration in front of a mirror.
 struct SelfieCameraPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> CameraPreviewView {
         let view = CameraPreviewView()
@@ -260,6 +262,7 @@ struct SelfieCameraPreview: UIViewRepresentable {
     }
 }
 
+/// `UIView` backed by `AVCaptureVideoPreviewLayer` displaying the front-facing camera feed.
 final class CameraPreviewView: UIView {
     private let session = AVCaptureSession()
     private var isConfigured = false
