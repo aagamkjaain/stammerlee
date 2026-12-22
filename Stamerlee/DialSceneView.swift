@@ -35,7 +35,11 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     public var isBotSpeaking: Bool = false
     public var isVoiceOutputEnabled: Bool = true
     public var userTurnCount: Int = 0
+    public var isConversationEnded: Bool = false
     public var statusHint: String = "Tap the mic and speak naturally"
+
+    private var conversationStartTime: Date?
+    private var endConversationTask: Task<Void, Never>?
 
     public private(set) var currentScenario: String = "Ordering at a Café"
     public private(set) var isIntroMode: Bool = false
@@ -92,6 +96,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         messages.removeAll()
         liveTranscript = ""
         userTurnCount = 0
+        isConversationEnded = false
+        conversationStartTime = isIntroDemo ? nil : Date()
         isBotThinking = false
         statusHint = "Tap the mic and speak naturally"
 
@@ -132,6 +138,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         autoStopSilenceTask = nil
         replyTask?.cancel()
         replyTask = nil
+        endConversationTask?.cancel()
+        endConversationTask = nil
         ttsTask?.cancel()
         ttsTask = nil
         ttsPlayer?.stop()
@@ -287,6 +295,14 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
             statusHint = "\(botSpeakerName) is replying..."
         }
 
+        let elapsed = conversationStartTime.map { Date().timeIntervalSince($0) } ?? 0
+        let lowerUser = userText.lowercased()
+        let userSignaledGoodbye = userTurnCount >= 2 && (
+            lowerUser.contains("goodbye") || lowerUser.contains("bye") || lowerUser.contains("that's all") || lowerUser.contains("thats all") || lowerUser.contains("thank you")
+        )
+        let shouldEndAfterReply = !isIntroMode && (elapsed >= 150 || userTurnCount >= 8 || userSignaledGoodbye)
+        let shouldStartWrappingUp = !isIntroMode && !shouldEndAfterReply && (elapsed >= 120 || userTurnCount >= 6)
+
         var generatedReply: String?
 
         #if canImport(FoundationModels)
@@ -300,6 +316,10 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
                     let prompt: String
                     if isIntroMode && userTurnCount >= 2 {
                         prompt = "\(userText)\n(Wrap up this brief intro demo call warmly in one short sentence and say goodbye.)"
+                    } else if shouldEndAfterReply {
+                        prompt = "\(userText)\n(It is time to end this call smoothly. Respond warmly to what they said, confirm everything, and give a natural polite goodbye so the call can end.)"
+                    } else if shouldStartWrappingUp {
+                        prompt = "\(userText)\n(We are around 2 minutes into the call. Respond naturally and gently start wrapping up the conversation, e.g. confirming their request and asking if they need anything else before wrapping up.)"
                     } else {
                         prompt = userText
                     }
@@ -325,20 +345,43 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 
         guard !Task.isCancelled else { return }
 
-        let finalReply = generatedReply ?? Self.dynamicConversationalReply(
-            for: currentScenario,
-            userText: userText,
-            turnIndex: userTurnCount,
-            isIntroDemo: isIntroMode
-        )
+        let finalReply: String
+        if let generatedReply {
+            finalReply = generatedReply
+        } else if shouldEndAfterReply {
+            finalReply = "Everything is all set for you—thank you so much for chatting today, and have a wonderful rest of your day! Goodbye!"
+        } else {
+            finalReply = Self.dynamicConversationalReply(
+                for: currentScenario,
+                userText: userText,
+                turnIndex: userTurnCount,
+                isIntroDemo: isIntroMode
+            )
+        }
 
         speakBotText(finalReply) { [weak self] in
             guard let self else { return }
             withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
                 self.isBotThinking = false
                 self.messages.append(DialChatMessage(speaker: self.botSpeakerName, text: finalReply, isUser: false))
-                self.statusHint = "Tap the mic to reply"
+                self.statusHint = shouldEndAfterReply ? "Call ended — wrapping up..." : "Tap the mic to reply"
             }
+            if shouldEndAfterReply {
+                self.scheduleSmoothEndAfterSpeech()
+            }
+        }
+    }
+
+    private func scheduleSmoothEndAfterSpeech() {
+        endConversationTask?.cancel()
+        endConversationTask = Task { @MainActor [weak self] in
+            // Wait until bot TTS finishes speaking its goodbye, then pause briefly before analysis
+            while let self, !Task.isCancelled, self.isBotSpeaking {
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            try? await Task.sleep(for: .seconds(0.9))
+            guard let self, !Task.isCancelled else { return }
+            self.isConversationEnded = true
         }
     }
 
@@ -1692,7 +1735,7 @@ public struct DialSceneView: View {
             VStack(spacing: 0) {
                 UniversalMicrophoneButton(
                     isListening: engine.isListening,
-                    disabled: engine.isBotThinking,
+                    disabled: engine.isBotThinking || engine.isConversationEnded,
                     action: { engine.toggleMicrophone() }
                 )
 
@@ -1725,6 +1768,11 @@ public struct DialSceneView: View {
         }
         .onDisappear {
             engine.stopAllAudio()
+        }
+        .onChange(of: engine.isConversationEnded) { _, ended in
+            if ended && stage == .conversation && !isAnalyzingSpeech {
+                Task { await finishAndAnalyze() }
+            }
         }
         .sensoryFeedback(.impact(weight: .heavy), trigger: engine.isListening)
     }
