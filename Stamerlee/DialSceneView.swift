@@ -53,7 +53,6 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     private var ttsPlayer: AVAudioPlayer?
     private var ttsTask: Task<Void, Never>?
     private var ambiencePlayer: AVAudioPlayer?
-    private var ambienceTask: Task<Void, Never>?
     private var currentTurnAudioFile: AVAudioFile?
     private var currentTurnURL: URL?
     public private(set) var recordedTurnURLs: [URL] = []
@@ -137,8 +136,6 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         ttsTask = nil
         ttsPlayer?.stop()
         ttsPlayer = nil
-        ambienceTask?.cancel()
-        ambienceTask = nil
         ambiencePlayer?.stop()
         ambiencePlayer = nil
         isListening = false
@@ -229,7 +226,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     public func stopListeningAndSend() {
         guard isListening else { return }
         isListening = false
-        ambiencePlayer?.setVolume(0.08, fadeDuration: 0.35)
+        ambiencePlayer?.setVolume(0.06, fadeDuration: 0.35)
         listeningSetupTask?.cancel()
         listeningSetupTask = nil
         autoStopSilenceTask?.cancel()
@@ -480,29 +477,24 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         recognitionTask = nil
     }
 
-    // MARK: - Scenario Background Ambience (Internet Archive Public Audio API)
+    // MARK: - Scenario Background Ambience (Bundled ambience.mp3)
     private func startAmbience(for scenario: String) {
-        ambienceTask?.cancel()
         ambiencePlayer?.stop()
         ambiencePlayer = nil
 
-        ambienceTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard let localURL = await DialSceneAmbienceService.fetchAmbientAudioURL(for: scenario) else {
-                return
-            }
-            guard !Task.isCancelled else { return }
-            do {
-                self.configurePlaybackAudioSession()
-                let player = try AVAudioPlayer(contentsOf: localURL)
-                player.numberOfLoops = -1
-                player.volume = self.isListening ? 0.025 : 0.08
-                player.prepareToPlay()
-                player.play()
-                self.ambiencePlayer = player
-            } catch {
-                // Non-critical: call continues cleanly without background ambience
-            }
+        guard let localURL = Bundle.main.url(forResource: "ambience", withExtension: "mp3") else {
+            return
+        }
+        do {
+            configurePlaybackAudioSession()
+            let player = try AVAudioPlayer(contentsOf: localURL)
+            player.numberOfLoops = -1
+            player.volume = isListening ? 0.025 : 0.06
+            player.prepareToPlay()
+            player.play()
+            ambiencePlayer = player
+        } catch {
+            // Non-critical: call continues cleanly without background ambience
         }
     }
 
@@ -1614,16 +1606,6 @@ public struct DialSceneView: View {
             .scrollIndicators(.hidden)
             Spacer()
         }
-        .task {
-            let names = scenarios.map(\.0)
-            await withTaskGroup(of: Void.self) { group in
-                for name in names {
-                    group.addTask {
-                        _ = await DialSceneAmbienceService.fetchAmbientAudioURL(for: name)
-                    }
-                }
-            }
-        }
     }
 
     private var conversationView: some View {
@@ -1846,131 +1828,7 @@ public struct DialSceneView: View {
     )
 }
 
-// MARK: - Free Online Scenario Ambience Fetcher (Internet Archive)
-private enum DialSceneAmbienceService {
-    private static let cacheDir: URL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dial_ambience_cache", isDirectory: true)
 
-    static func fetchAmbientAudioURL(for scenario: String) async -> URL? {
-        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        let slug = scenario.lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: "_")
-        let cachedFile = cacheDir.appendingPathComponent("\(slug.isEmpty ? "ambient" : slug).mp3")
-        if FileManager.default.fileExists(atPath: cachedFile.path),
-           (try? Data(contentsOf: cachedFile).count) ?? 0 > 1024 {
-            return cachedFile
-        }
-
-        let query = searchQuery(for: scenario)
-        let candidateQueries = [query, "indoor crowd room ambience"]
-
-        for q in candidateQueries {
-            if let remoteURL = await searchFirstMP3URL(query: q) {
-                do {
-                    var req = URLRequest(url: remoteURL)
-                    req.timeoutInterval = 15
-                    let (data, response) = try await URLSession.shared.data(for: req)
-                    if let http = response as? HTTPURLResponse,
-                       (200..<300).contains(http.statusCode),
-                       data.count > 4096 {
-                        try data.write(to: cachedFile, options: .atomic)
-                        return cachedFile
-                    }
-                } catch {
-                    continue
-                }
-            }
-        }
-        return nil
-    }
-
-    private static func searchQuery(for scenario: String) -> String {
-        switch scenario {
-        case "Ordering at a Café":
-            return "coffee shop cafe ambience"
-        case "Ordering at a Restaurant":
-            return "restaurant dining ambience"
-        case "Checking into a Hotel":
-            return "hotel lobby ambience"
-        case "At a Hair Salon":
-            return "hair salon barber ambience"
-        case "At a Grocery Store":
-            return "supermarket grocery store ambience"
-        default:
-            return "\(scenario) ambience"
-        }
-    }
-
-    private static func searchFirstMP3URL(query: String) async -> URL? {
-        var components = URLComponents(string: "https://archive.org/advancedsearch.php")
-        components?.queryItems = [
-            URLQueryItem(name: "q", value: "\(query) AND mediatype:audio"),
-            URLQueryItem(name: "fl[]", value: "identifier"),
-            URLQueryItem(name: "rows", value: "5"),
-            URLQueryItem(name: "output", value: "json")
-        ]
-        guard let searchURL = components?.url else { return nil }
-
-        do {
-            var req = URLRequest(url: searchURL)
-            req.timeoutInterval = 10
-            let (data, _) = try await URLSession.shared.data(for: req)
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let response = json["response"] as? [String: Any],
-                  let docs = response["docs"] as? [[String: Any]] else {
-                return nil
-            }
-
-            for doc in docs {
-                guard let identifier = doc["identifier"] as? String, !identifier.isEmpty else { continue }
-                if let fileURL = await firstMP3InItem(identifier: identifier) {
-                    return fileURL
-                }
-            }
-        } catch {
-            return nil
-        }
-        return nil
-    }
-
-    private static func firstMP3InItem(identifier: String) async -> URL? {
-        guard let metaURL = URL(string: "https://archive.org/metadata/\(identifier)/files") else { return nil }
-        do {
-            var req = URLRequest(url: metaURL)
-            req.timeoutInterval = 10
-            let (data, _) = try await URLSession.shared.data(for: req)
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let files = json["result"] as? [[String: Any]] else {
-                return nil
-            }
-
-            let candidates: [(name: String, size: Int)] = files.compactMap { file in
-                guard let name = file["name"] as? String,
-                      name.lowercased().hasSuffix(".mp3") else {
-                    return nil
-                }
-                let bytes = Int((file["size"] as? String) ?? "") ?? 1_000_000
-                guard bytes <= 5_000_000 else { return nil }
-                return (name, bytes)
-            }.sorted { $0.size < $1.size }
-
-            if let smallest = candidates.first {
-                var dlComponents = URLComponents()
-                dlComponents.scheme = "https"
-                dlComponents.host = "archive.org"
-                dlComponents.path = "/download/\(identifier)/\(smallest.name)"
-                if let url = dlComponents.url {
-                    return url
-                }
-            }
-        } catch {
-            return nil
-        }
-        return nil
-    }
-}
 
 
 

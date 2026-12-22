@@ -411,6 +411,7 @@ public struct OnboardingNameView: View {
         hasCommitted = true
         state.userName = trimmed
         state.profileName = trimmed      // used later in the profile
+        state.saveProgressState()
         welcomeText = trimmed
 
         withAnimation {

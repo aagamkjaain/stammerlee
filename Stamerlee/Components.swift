@@ -574,16 +574,20 @@ public struct ExerciseAnalysisSkeletonView: View {
         }
     }
 
+    private var selectedInListCount: Int {
+        wordsList.filter { selectedWords.contains($0) }.count
+    }
+
     private var isAllSelected: Bool {
-        !wordsList.isEmpty && selectedWords.count >= wordsList.count
+        !wordsList.isEmpty && wordsList.allSatisfy { selectedWords.contains($0) }
     }
 
     private func toggleSelectAll() {
         withAnimation(.easeInOut(duration: 0.2)) {
             if isAllSelected {
-                selectedWords.removeAll()
+                selectedWords.subtract(wordsList)
             } else {
-                selectedWords = Set(wordsList)
+                selectedWords.formUnion(wordsList)
             }
         }
     }
@@ -746,7 +750,7 @@ public struct ExerciseAnalysisSkeletonView: View {
         VStack(spacing: 12) {
             // Action Row: Counter + Single "Select all / Deselect all" Toggle Button
             HStack {
-                Text("\(selectedWords.count) selected")
+                Text("\(selectedInListCount) selected")
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(StamerleeTheme.textSecondaryDark)
 
@@ -817,7 +821,7 @@ public struct ExerciseAnalysisSkeletonView: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack {
-                            Text("\(selectedWords.count) of \(wordsList.count) selected")
+                            Text("\(selectedInListCount) of \(wordsList.count) selected")
                                 .font(.system(size: 13, weight: .medium, design: .rounded))
                                 .foregroundStyle(StamerleeTheme.textSecondaryDark)
 

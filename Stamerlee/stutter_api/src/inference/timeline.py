@@ -49,7 +49,10 @@ def generate_sliding_windows(
 
         chunk = waveform[start_sample : min(end_sample, total_samples)]
         if len(chunk) < win_samples:
-            chunk = pad_or_crop(chunk, win_samples)
+            if len(chunk) > 0:
+                chunk = np.pad(chunk, (0, win_samples - len(chunk)), mode="wrap")
+            else:
+                chunk = pad_or_crop(chunk, win_samples)
 
         # Skip pure-silence windows when VAD segments are supplied
         keep = True
@@ -186,5 +189,18 @@ def extract_events_from_timeline(
                 }
             )
 
-    events.sort(key=lambda ev: (ev["start_sec"], -ev["confidence"]))
-    return events
+    events.sort(key=lambda ev: (-ev["confidence"], ev["start_sec"]))
+    deduped: list[dict] = []
+    for ev in events:
+        overlaps_higher = False
+        for kept in deduped:
+            inter = max(0.0, min(ev["end_sec"], kept["end_sec"]) - max(ev["start_sec"], kept["start_sec"]))
+            min_dur = max(1e-6, min(ev["end_sec"] - ev["start_sec"], kept["end_sec"] - kept["start_sec"]))
+            if inter / min_dur >= 0.5:
+                overlaps_higher = True
+                break
+        if not overlaps_higher:
+            deduped.append(ev)
+
+    deduped.sort(key=lambda ev: (ev["start_sec"], -ev["confidence"]))
+    return deduped

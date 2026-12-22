@@ -264,12 +264,12 @@ private struct FluencyLapHandsFreeView: View {
                             .foregroundStyle(Color(red: 205 / 255, green: 200 / 255, blue: 235 / 255))
                     }
 
-                    if isFinalizing {
+                    if isFinalizing || isCheckingFallback {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .scaleEffect(0.85)
                                 .tint(.white)
-                            Text("Checking fluency...")
+                            Text(isFinalizing ? "Checking fluency..." : "Checking...")
                                 .font(.system(size: 13.5, weight: .medium, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.85))
                         }
@@ -296,7 +296,7 @@ private struct FluencyLapHandsFreeView: View {
                 }
                 .padding(.bottom, 12)
 
-                Text(isListening ? "Listening... speak each word naturally" : "Tap mic once to start")
+                Text(isListening ? "Listening... speak the word" : (wordsCompleted == 0 ? "Tap mic to speak the first word" : "Tap mic to speak the next word"))
                     .font(.system(size: 13.5, weight: .regular, design: .rounded))
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.bottom, 16)
@@ -366,7 +366,7 @@ private struct FluencyLapHandsFreeView: View {
 
     private func toggleMic() {
         if isListening {
-            stopListeningOnly()
+            handleManualMicClose()
         } else {
             startListeningForWord()
         }
@@ -451,6 +451,56 @@ private struct FluencyLapHandsFreeView: View {
 
         if let latest = spokenTokens.last, !latest.isEmpty {
             statusMessage = "Say \"\(currentWord)\""
+        }
+    }
+
+    private func handleManualMicClose() {
+        guard isListening else { return }
+        let targetWord = currentWord
+        let targetIndex = currentWordIndex
+        let heardSnapshot = liveHeardText.trimmingCharacters(in: .whitespacesAndNewlines)
+        isListening = false
+        liveHeardText = ""
+        let recordedURL = detector.stop()
+
+        if !heardSnapshot.isEmpty && Self.transcriptMatches(heardSnapshot, target: targetWord) {
+            advanceMatchedWord(wordAudioURL: recordedURL)
+            return
+        }
+
+        guard let recordedURL else {
+            statusMessage = "Didn't catch \"\(targetWord)\" — tap mic & try again"
+            return
+        }
+
+        isCheckingFallback = true
+        Task { @MainActor in
+            defer {
+                isCheckingFallback = false
+                try? FileManager.default.removeItem(at: recordedURL)
+            }
+            guard currentWordIndex == targetIndex else { return }
+            do {
+                let result = try await StutterDetectorClient().analyzeAudio(fileURL: recordedURL)
+                guard currentWordIndex == targetIndex else { return }
+                let whisperText = result.transcript.map(\.word).joined(separator: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !whisperText.isEmpty && Self.transcriptMatches(whisperText, target: targetWord) {
+                    statusMessage = nil
+                    let isFluent = result.summary.stutterEvents == 0
+                    advanceMatchedWord(wordAudioURL: nil, precomputedFluent: isFluent)
+                } else if !whisperText.isEmpty {
+                    statusMessage = "Heard \"\(whisperText)\" — tap mic & say \"\(targetWord)\""
+                } else {
+                    statusMessage = "Didn't catch \"\(targetWord)\" — tap mic & try again"
+                }
+            } catch {
+                if !heardSnapshot.isEmpty {
+                    statusMessage = "Heard \"\(heardSnapshot)\" — tap mic & say \"\(targetWord)\""
+                } else {
+                    statusMessage = "Didn't catch \"\(targetWord)\" — tap mic & try again"
+                }
+            }
         }
     }
 
@@ -545,6 +595,7 @@ private struct FluencyLapHandsFreeView: View {
     }
 
     private func advanceMatchedWord(wordAudioURL: URL?, precomputedFluent: Bool? = nil) {
+        stopListeningOnly()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         statusMessage = nil
         withAnimation(.easeInOut(duration: 0.16)) {
@@ -594,8 +645,9 @@ private struct FluencyLapHandsFreeView: View {
             defer { isFetchingMore = false }
             if let more = await fetchMoreWords(), !more.isEmpty {
                 let existing = Set(wordPool.map { $0.lowercased() })
-                let fresh = more.filter { !existing.contains($0.lowercased()) }
-                wordPool.append(contentsOf: fresh.isEmpty ? more : fresh)
+                let valid = more.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 }
+                let fresh = valid.filter { !existing.contains($0.lowercased()) }
+                wordPool.append(contentsOf: fresh.isEmpty ? valid : fresh)
             }
         }
     }
@@ -1096,9 +1148,9 @@ public struct SpeakPracticeScreen: View {
                 .foregroundStyle(.white)
 
             HStack(spacing: 7) {
-                ForEach(0..<min(promptCount, 8), id: \.self) { index in
+                ForEach(0..<min(promptCount, 10), id: \.self) { index in
                     Circle()
-                        .fill(index == currentWordIndex % min(promptCount, 8) ? .white : Color(red: 80 / 255, green: 79 / 255, blue: 111 / 255))
+                        .fill(index == currentWordIndex % min(promptCount, 10) ? .white : Color(red: 80 / 255, green: 79 / 255, blue: 111 / 255))
                         .frame(width: 7, height: 7)
                 }
             }

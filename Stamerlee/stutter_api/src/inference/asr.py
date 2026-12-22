@@ -58,7 +58,8 @@ class FasterWhisperASR(ASRBackend):
             word_timestamps=True,
             initial_prompt=self.initial_prompt,
             condition_on_previous_text=False,
-            vad_filter=False,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 250},
         )
         words: list[dict[str, Any]] = []
         for seg in segments:

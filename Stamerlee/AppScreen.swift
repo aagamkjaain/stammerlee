@@ -199,20 +199,23 @@ public final class AppState {
         authMethod = method
         userEmail = email
         isAuthenticated = true
+        saveProgressState()
     }
 
     public func logout() {
-        isAuthenticated = false
-        userEmail = ""
-        authMethod = nil
-        navigate(to: .login, forward: false)
+        resetAccountAndProgress()
     }
 
     public func deleteAccount() {
+        resetAccountAndProgress()
+    }
+
+    private func resetAccountAndProgress() {
         isAuthenticated = false
         userEmail = ""
         authMethod = nil
         profileAvatarData = nil
+        profileAvatarStyle = 0
         profileName = "New User"
         userName = ""
         currentStreakDays = 0
@@ -237,6 +240,10 @@ public final class AppState {
         hasCompletedFluencyLap = false
         fluencyLapPreviousWordCount = 0
         fluencyLapPersonalBest = 0
+        detectedStutterWords.removeAll()
+        generatedPracticeSentences.removeAll()
+        beatBuddyPracticeWords.removeAll()
+        beatBuddySelectedWords.removeAll()
         reminderEnabled = false
         lastPracticeDateKey = nil
         lastExerciseScores.removeAll()
@@ -252,6 +259,7 @@ public final class AppState {
         appInstallDate = Calendar.current.startOfDay(for: Date())
         UserDefaults.standard.set(appInstallDate.timeIntervalSince1970, forKey: Self.installDateKey)
         walkthroughStep = 1
+        saveProgressState()
         try? Tips.resetDatastore()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         navigate(to: .welcome, forward: false)
@@ -279,6 +287,11 @@ public final class AppState {
     public var timestampedScoreHistory: [String: [ExerciseScoreEntry]] = [:]
 
     private struct PersistedAppProgress: Codable {
+        var isAuthenticated: Bool?
+        var userEmail: String?
+        var authMethod: String?
+        var profileAvatarStyle: Int?
+        var profileAvatarData: Data?
         var profileName: String
         var userName: String
         var fluencyLapPreviousWordCount: Int
@@ -309,6 +322,11 @@ public final class AppState {
 
     public func saveProgressState() {
         let snapshot = PersistedAppProgress(
+            isAuthenticated: isAuthenticated,
+            userEmail: userEmail,
+            authMethod: authMethod,
+            profileAvatarStyle: profileAvatarStyle,
+            profileAvatarData: profileAvatarData,
             profileName: profileName,
             userName: userName,
             fluencyLapPreviousWordCount: fluencyLapPreviousWordCount,
@@ -346,6 +364,17 @@ public final class AppState {
               let saved = try? JSONDecoder().decode(PersistedAppProgress.self, from: data) else {
             return
         }
+        if let savedAuth = saved.isAuthenticated {
+            isAuthenticated = savedAuth
+        }
+        if let savedEmail = saved.userEmail {
+            userEmail = savedEmail
+        }
+        authMethod = saved.authMethod
+        if let savedAvatarStyle = saved.profileAvatarStyle {
+            profileAvatarStyle = savedAvatarStyle
+        }
+        profileAvatarData = saved.profileAvatarData
         profileName = saved.profileName
         userName = saved.userName
         fluencyLapPreviousWordCount = saved.fluencyLapPreviousWordCount
@@ -787,6 +816,7 @@ public final class AppState {
         }
 
         let priorityWords = buildTopStutterAndSimilarWords(limit: 8)
+            .filter { $0.count >= 3 && !Self.functionWordsNeedingSentence.contains($0.lowercased()) }
         let neededRandom = max(7, 15 - priorityWords.count)
 
         let task = Task<[String], Error> {
@@ -794,10 +824,12 @@ public final class AppState {
             var combined: [String] = []
             var seen = Set<String>()
             for word in priorityWords + randomWords {
-                let key = word.lowercased()
+                let cleaned = word.trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = cleaned.lowercased()
+                guard cleaned.count >= 3, !Self.functionWordsNeedingSentence.contains(key) else { continue }
                 if !seen.contains(key) {
                     seen.insert(key)
-                    combined.append(word)
+                    combined.append(cleaned)
                 }
             }
             if combined.isEmpty {
@@ -854,12 +886,11 @@ public final class AppState {
                 if event.source == "transcript_repetition" || event.words.count == 1 {
                     rawCandidates = [event.words[0].word]
                 } else {
-                    // Pick the single word closest to the event's midpoint rather than every word in the 3s window
-                    let mid = (event.startSec + event.endSec) / 2.0
-                    let closest = event.words.min { a, b in
-                        abs(((a.start + a.end) / 2.0) - mid) < abs(((b.start + b.end) / 2.0) - mid)
+                    // Prefer the word with the longest duration inside the event window (typical for blocks/prolongations)
+                    let longest = event.words.max { a, b in
+                        (a.end - a.start) < (b.end - b.start)
                     }
-                    rawCandidates = closest.map { [$0.word] } ?? []
+                    rawCandidates = longest.map { [$0.word] } ?? []
                 }
             } else if let nextWord = event.nearestWords?.next?.word {
                 rawCandidates = [nextWord]

@@ -124,6 +124,9 @@ def align_events_to_words(
     """
     aligned: list[dict[str, Any]] = []
 
+    first_word_start = min(float(w["start"]) for w in transcript) if transcript else None
+    last_word_end = max(float(w["end"]) for w in transcript) if transcript else None
+
     for ev in events:
         ev_start = float(ev["start_sec"])
         ev_end = float(ev["end_sec"])
@@ -135,6 +138,11 @@ def align_events_to_words(
             )
             if max(iou, overlap_min) >= min_iou_or_overlap:
                 matched_words.append(w)
+
+        # Ignore acoustic detections purely in leading/trailing silence outside all spoken words
+        if not matched_words and first_word_start is not None and last_word_end is not None:
+            if ev_end <= first_word_start or ev_start >= last_word_end:
+                continue
 
         item = {
             "type": ev["type"],
