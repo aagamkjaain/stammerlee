@@ -141,6 +141,7 @@ public struct ContentView: View {
                 value: appState.currentScreen
             )
 
+            // Keep HomeDashboardView mounted beneath ProfileView so scroll and animation state survive transitions
             Group {
                 if appState.currentScreen == .profile {
                     ProfileView(state: appState)
@@ -209,6 +210,8 @@ public struct ContentView: View {
         }
     }
 
+    // MARK: - Hero Avatar Transition
+    /// Animates the shared profile avatar smoothly between the Home Dashboard and Profile header slots.
     private func animateAvatarHero(to destinationSlot: ProfileAvatarSlot) {
         let targetFrame = destinationSlot == .home ? homeAvatarFrame : profileAvatarFrame
 

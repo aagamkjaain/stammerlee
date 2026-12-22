@@ -452,6 +452,7 @@ public final class AppState {
         }
     }
 
+    /// Records a normalized 0–10 exercise score and appends a timestamped entry for weekly analytics.
     public func recordExerciseScore(_ type: ExerciseDetailType, score: Double) {
         let clamped = (min(10.0, max(0.0, score)) * 10.0).rounded() / 10.0
         lastExerciseScores[type.rawValue] = clamped
@@ -474,6 +475,7 @@ public final class AppState {
         }
     }
 
+    /// Returns the zero-based 7-day week index elapsed since `appInstallDate`.
     public func weekIndexSinceInstall(for date: Date = Date()) -> Int {
         let cal = Calendar.current
         let start = cal.startOfDay(for: appInstallDate)
@@ -482,6 +484,7 @@ public final class AppState {
         return days / 7
     }
 
+    /// Computes the average score for `type` within the current week since app install.
     public func currentWeekAverageScore(for type: ExerciseDetailType) -> Double? {
         let currentWeek = weekIndexSinceInstall()
         let entries = (timestampedScoreHistory[type.rawValue] ?? []).filter {
@@ -492,6 +495,7 @@ public final class AppState {
         return (avg * 10.0).rounded() / 10.0
     }
 
+    /// Builds up to four 7-day weekly average buckets ending at the current week since install.
     public func weeklyAverageBuckets(for type: ExerciseDetailType) -> [(label: String, average: Double?)] {
         let currentWeek = weekIndexSinceInstall()
         let startWeek = max(0, currentWeek - 3)
@@ -1303,6 +1307,7 @@ public final class StutterDetectorClient: @unchecked Sendable {
         self.session = session
     }
 
+    /// Uploads an audio recording to the FastAPI `/analyze` endpoint for stutter detection and word alignment.
     public func analyzeAudio(fileURL: URL) async throws -> StutterAnalysisResult {
         let endpoint = baseURL.appendingPathComponent("analyze")
         let boundary = "Boundary-\(UUID().uuidString)"
