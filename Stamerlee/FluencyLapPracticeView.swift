@@ -307,7 +307,7 @@ private struct FluencyLapHandsFreeView: View {
 
                 Text(isListening ? "Listening... speak the word" : (wordsCompleted == 0 ? "Tap mic to speak the first word" : "Tap mic to speak the next word"))
                     .font(.system(size: 13.5, weight: .regular, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.white)
                     .padding(.bottom, 16)
 
                 PrimaryActionButton(title: "Finish") {

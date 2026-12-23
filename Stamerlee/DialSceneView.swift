@@ -1207,7 +1207,7 @@ public struct DialSceneIntroView: View {
 
                 Text(micPromptText)
                     .font(.system(size: 14, weight: .regular, design: .rounded))
-                    .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
+                    .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
             }
@@ -1715,7 +1715,7 @@ public struct DialSceneView: View {
                         .frame(width: 7, height: 7)
                     Text(engine.statusHint)
                         .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
+                        .foregroundStyle(.white)
                 }
             }
             .padding(.horizontal, 24)

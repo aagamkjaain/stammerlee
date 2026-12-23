@@ -302,7 +302,7 @@ public struct ProlongedSpeechIntroView: View {
 
             Text(isCheckingAlignment ? "Checking your speech..." : (isListening ? "Listening... tap mic when done" : "Tap mic to speak"))
                 .font(.system(size: 14, weight: .regular, design: .rounded))
-                .foregroundStyle(Color(red: 195 / 255, green: 190 / 255, blue: 220 / 255))
+                .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
                 .padding(.top, 16)
