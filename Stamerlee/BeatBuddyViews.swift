@@ -366,6 +366,7 @@ public struct BeatBuddyPracticeView: View {
 
     @State private var currentWordIndex = 0
     @State private var activeSyllableIndex = 0
+    @State private var sessionWords: [String] = []
     @State private var isMetronomeActive = true
     @State private var isBeating = false
     @State private var isListening = false
@@ -383,6 +384,11 @@ public struct BeatBuddyPracticeView: View {
     }
 
     private var words: [String] {
+        sessionWords.isEmpty ? resolveWords() : sessionWords
+    }
+
+    /// Resolves the ordered practice word list once so beat-by-beat UI updates never reorder words mid-session.
+    private func resolveWords() -> [String] {
         if !state.detectedStutterWords.isEmpty {
             return state.buildBeatBuddyWords()
         }
@@ -390,7 +396,7 @@ public struct BeatBuddyPracticeView: View {
         if !state.beatBuddyPracticeWords.isEmpty {
             base = state.beatBuddyPracticeWords
         } else if !state.beatBuddySelectedWords.isEmpty {
-            base = Array(state.beatBuddySelectedWords)
+            base = Array(state.beatBuddySelectedWords).sorted()
         } else {
             base = state.buildBeatBuddyWords()
         }
@@ -462,11 +468,13 @@ public struct BeatBuddyPracticeView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
+            sessionWords = resolveWords()
             activeSyllableIndex = 0
             startMetronome()
         }
         .task {
             await state.generateShortSentencesIfNeeded(for: state.detectedStutterWords)
+            sessionWords = resolveWords()
         }
         .onDisappear {
             stopAll()

@@ -1137,7 +1137,10 @@ public final class AppState {
             }
         }
 
-        let rankedSounds = soundCounts.sorted { $0.value > $1.value }.map(\.key)
+        // Break count ties alphabetically so Dictionary hash randomization never reorders words across renders.
+        let rankedSounds = soundCounts
+            .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .map(\.key)
         for sound in rankedSounds {
             let candidates = Self.similarSoundWordBank[sound] ?? []
             for candidate in candidates {
