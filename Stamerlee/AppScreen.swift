@@ -10,6 +10,7 @@ import FoundationModels
 #endif
 
 // MARK: - Navigation Screens
+/// All top-level destinations managed by `ContentView` via `AppState.currentScreen`.
 public enum AppScreen: Hashable, CaseIterable {
     case launch
     case welcome
@@ -40,6 +41,7 @@ public enum AppScreen: Hashable, CaseIterable {
 }
 
 // MARK: - Exercise Detail Type
+/// Exercises that have dedicated analytics/progress detail views and score history tracking.
 public enum ExerciseDetailType: String, CaseIterable, Identifiable, Hashable {
     case pictureDescription = "picture_desc"
     case prolongedSpeech = "prolonged_speech"
@@ -81,13 +83,18 @@ public enum ExerciseDetailType: String, CaseIterable, Identifiable, Hashable {
 }
 
 // MARK: - App State (Modern @Observable)
+/// Central observable store for navigation, authentication, exercise progression,
+/// UserDefaults persistence, streak calculation, background prefetching, and stutter-word personalization.
 @Observable
 public final class AppState {
     public var currentScreen: AppScreen = .launch
     public var previousScreen: AppScreen? = nil
+    /// Edge from which incoming views slide in (`trailing` for forward, `leading` for back).
     public var navigationDirection: Edge = .trailing
+    /// True while `ContentView` is animating the shared avatar between Home and Profile.
     public var isHeroAvatarTransitionActive = false
     
+    /// Indicates whether the current transition is strictly between `.homeDashboard` and `.profile`.
     public var isProfileTransition: Bool {
         (currentScreen == .profile && previousScreen == .homeDashboard) ||
         (currentScreen == .homeDashboard && previousScreen == .profile)
@@ -141,6 +148,7 @@ public final class AppState {
     public var walkthroughStep: Int = 1
 
     // MARK: - Progressive Unlock (Level by Level)
+    /// Prolonged Speech is always unlocked as the entry-level exercise.
     public var isProlongedSpeechUnlocked: Bool {
         true
     }
@@ -149,6 +157,7 @@ public final class AppState {
         !completedProlongedDifficulties.isEmpty || hasAttemptedProlongedEasy || hasReceivedProlongedEasyScore
     }
 
+    /// Picture Description unlocks once the user has completed or attempted Prolonged Speech.
     public var isPictureDescriptionUnlocked: Bool {
         isProlongedSpeechCompleted
     }
@@ -157,10 +166,12 @@ public final class AppState {
         hasCompletedPictureDescription || !completedPictureDescriptionDifficulties.isEmpty
     }
 
+    /// Beat Buddy unlocks as soon as any core exercise has been completed.
     public var isBeatBuddyUnlocked: Bool {
         isProlongedSpeechCompleted || isPictureDescriptionCompleted || hasCompletedDialScene || !completedNarrationDifficulties.isEmpty || hasCompletedFluencyLap
     }
 
+    /// Dial Scene unlocks once Picture Description has been attempted or completed.
     public var isDialSceneUnlocked: Bool {
         hasAttemptedPictureDescription || isPictureDescriptionCompleted
     }
@@ -169,10 +180,12 @@ public final class AppState {
         hasCompletedDialScene || hasAttemptedDialScene
     }
 
+    /// Mirror Narration unlocks after Dial Scene is completed.
     public var isNarrationUnlocked: Bool {
         isDialSceneCompleted
     }
 
+    /// Returns `true` when every core exercise and the Daily Challenge (Fluency Lap) have been completed at least once.
     public var hasCompletedAllExercises: Bool {
         isProlongedSpeechCompleted
             && hasCompletedFluencyLap
@@ -195,6 +208,7 @@ public final class AppState {
     public var reminderEnabled: Bool = true
     public var reminderTime: Date = Calendar.current.date(from: DateComponents(hour: 20, minute: 0)) ?? Date()
 
+    /// Records the authenticated provider and optional email, then persists progress.
     public func signIn(method: String, email: String = "") {
         authMethod = method
         userEmail = email
@@ -202,14 +216,18 @@ public final class AppState {
         saveProgressState()
     }
 
+    /// Signs out and resets all local progress back to onboarding.
     public func logout() {
         resetAccountAndProgress()
     }
 
+    /// Deletes local user data and resets the app to the initial onboarding flow.
     public func deleteAccount() {
         resetAccountAndProgress()
     }
 
+    /// Clears in-memory progress, UserDefaults keys, TipKit datastore, and pending notifications,
+    /// then navigates back to `.welcome`.
     private func resetAccountAndProgress() {
         isAuthenticated = false
         userEmail = ""
@@ -320,6 +338,7 @@ public final class AppState {
         var walkthroughStep: Int
     }
 
+    /// Encodes a `PersistedAppProgress` JSON snapshot into `UserDefaults`.
     public func saveProgressState() {
         let snapshot = PersistedAppProgress(
             isAuthenticated: isAuthenticated,
@@ -359,6 +378,7 @@ public final class AppState {
         }
     }
 
+    /// Restores the saved `PersistedAppProgress` snapshot from `UserDefaults` and rebuilds Beat Buddy word lists.
     public func loadProgressState() {
         guard let data = UserDefaults.standard.data(forKey: Self.persistedProgressKey),
               let saved = try? JSONDecoder().decode(PersistedAppProgress.self, from: data) else {
@@ -408,6 +428,7 @@ public final class AppState {
         }
     }
 
+    /// Formats a date as a local calendar `yyyy-MM-dd` key for streak comparisons.
     private static func dayKey(for date: Date) -> String {
         let formatter = DateFormatter()
         formatter.calendar = Calendar.current
@@ -416,6 +437,8 @@ public final class AppState {
         return formatter.string(from: date)
     }
 
+    /// Loads streak, score history, and `appInstallDate` from `UserDefaults`,
+    /// resetting `currentStreakDays` to 0 if the last practice was neither today nor yesterday.
     public func loadStreakState() {
         let savedStreak = UserDefaults.standard.integer(forKey: Self.streakDaysKey)
         let savedDay = UserDefaults.standard.string(forKey: Self.lastPracticeDayKey)
@@ -534,6 +557,7 @@ public final class AppState {
         exerciseScoreHistory[type.rawValue] ?? []
     }
 
+    /// Marks today as practiced, incrementing the streak if the previous practice was yesterday or starting at 1.
     public func recordPracticeActivity() {
         let todayKey = Self.dayKey(for: Date())
         if lastPracticeDateKey == todayKey {
@@ -554,6 +578,7 @@ public final class AppState {
     }
 
     // MARK: - Navigation Actions
+    /// Transitions `currentScreen` with a directional slide and enables the hero avatar flight for home ↔ profile.
     public func navigate(to screen: AppScreen, forward: Bool = true) {
         let sourceScreen = self.currentScreen
         if (sourceScreen == .homeDashboard && screen == .profile) || (sourceScreen == .profile && screen == .homeDashboard) {
@@ -570,6 +595,7 @@ public final class AppState {
         saveProgressState()
     }
 
+    /// Advances the TipKit walkthrough step sequentially, or jumps to step 7 (done) once all exercises are complete.
     public func advanceWalkthrough(afterCompleting completedStep: Int) {
         if hasCompletedAllExercises {
             if walkthroughStep != 7 {
@@ -659,6 +685,7 @@ public final class AppState {
     public var prefetchedProlongedPrompts: [String: [ProlongedSpeechPrompt]] = [:]
     private var prolongedPrefetchTasks: [String: Task<[ProlongedSpeechPrompt], Error>] = [:]
 
+    /// Pre-generates a Mirror Narration prompt for `selectedNarrationDifficulty` unless one is already cached or in flight.
     @MainActor
     public func prefetchNarrationQuestion(force: Bool = false) {
         let difficulty = selectedNarrationDifficulty
@@ -687,6 +714,7 @@ public final class AppState {
         narrationPrefetchTask = task
     }
 
+    /// Returns the prefetched Narration question for the current difficulty, awaiting an in-flight task or generating on demand.
     @MainActor
     public func getOrGenerateNarrationQuestion() async throws -> String {
         let difficulty = selectedNarrationDifficulty
@@ -736,6 +764,7 @@ public final class AppState {
         prolongedPrefetchTasks[difficulty] = task
     }
 
+    /// Consumes the cached Prolonged Speech prompts for `difficulty` and immediately triggers a background refetch for the next round.
     @MainActor
     public func getOrFetchProlongedPrompts(for difficulty: String) async throws -> [ProlongedSpeechPrompt] {
         if let cached = prefetchedProlongedPrompts[difficulty], !cached.isEmpty {
@@ -887,6 +916,8 @@ public final class AppState {
         "the", "a", "an", "and", "or", "but", "so", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "that", "this"
     ]
 
+    /// Extracts unique stuttered words from `StutterAnalysisResult`, persists them,
+    /// refreshes Beat Buddy & Fluency Lap word pools, and triggers on-device sentence generation for short function words.
     @MainActor
     @discardableResult
     public func recordDetectedStutterWords(from result: StutterAnalysisResult) -> [String] {
@@ -941,6 +972,8 @@ public final class AppState {
         return newlyExtracted
     }
 
+    /// Uses Apple Intelligence (`FoundationModels`) on iOS 26+ to wrap isolated function words
+    /// (e.g. "I", "he", "the") in natural 3–4 word Beat Buddy practice sentences.
     @MainActor
     public func generateShortSentencesIfNeeded(for words: [String]) async {
         let targets = words.filter { word in
@@ -1265,7 +1298,10 @@ public enum StutterDetectorError: LocalizedError {
     }
 }
 
+/// HTTP client communicating with the FastAPI speech-analysis and TTS backend.
 public final class StutterDetectorClient: @unchecked Sendable {
+    /// Resolves the backend base URL from process environment, bundled `.env`,
+    /// local source `.env` (in `DEBUG` simulator builds), or `http://127.0.0.1:8000`.
     public static var defaultBaseURL: URL {
         if let envURL = ProcessInfo.processInfo.environment["STUTTER_API_URL"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1425,6 +1461,7 @@ public final class StutterDetectorClient: @unchecked Sendable {
 }
 
 // MARK: - Shared Audio Recorder for Speech Analysis
+/// Records mono 16kHz AAC `.m4a` audio to a temporary file with live decibel metering enabled.
 @MainActor
 public final class SpeechAudioRecorder {
     private var recorder: AVAudioRecorder?
@@ -1485,6 +1522,7 @@ public final class SpeechAudioRecorder {
 }
 
 // MARK: - Shared UI & Analysis Sound Effects
+/// Caches and plays short bundled sound effects while preserving an active `.playAndRecord` audio session.
 @MainActor
 public final class AppSoundEffectPlayer {
     public static let shared = AppSoundEffectPlayer()
@@ -1505,6 +1543,7 @@ public final class AppSoundEffectPlayer {
         guard let soundURL = url else { return }
 
         let session = AVAudioSession.sharedInstance()
+        // Avoid overriding `.playAndRecord` while a speech recording session is active.
         if session.category != .playAndRecord {
             try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
             try? session.setActive(true)
@@ -1519,6 +1558,7 @@ public final class AppSoundEffectPlayer {
 }
 
 // MARK: - TipKit Walkthrough (Prolonged Speech -> Daily Challenge -> Picture Description -> Beat Buddy)
+/// One-time TipKit configuration helper ensuring the walkthrough datastore is initialized once per launch.
 public enum TipKitBootstrap {
     private static var isConfigured = false
 

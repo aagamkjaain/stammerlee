@@ -5,7 +5,12 @@ import FoundationModels
 #endif
 
 // MARK: - Narration Practice
-/// Guided narration practice with an on-device FoundationModels prompt and analysis result.
+/// Guided mirror-narration practice combining a live front-camera preview,
+/// an on-device FoundationModels prompt, audio capture, and stutter analysis.
+///
+/// Users speak freely for 2–3 minutes while looking into `SelfieCameraPreview`,
+/// then tap Finish to submit the recorded WAV to `StutterDetectorClient` for
+/// fluency scoring (`0.0–10.0`) and BeatBuddy word collection.
 public struct NarrationPracticeView: View {
     @Bindable public var state: AppState
     @State private var showAnalysis = false
@@ -62,6 +67,7 @@ public struct NarrationPracticeView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 4)
 
+            // Live front-facing camera mirror so users can practice eye contact and pacing.
             SelfieCameraPreview()
                 .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
                 .layoutPriority(1)
@@ -146,6 +152,7 @@ public struct NarrationPracticeView: View {
         }
     }
 
+    /// Loads the prefetched narration prompt or generates a new one for `difficulty`.
     @MainActor
     private func loadQuestion() async {
         if let prefetched = state.prefetchedNarrationQuestion {
@@ -178,6 +185,7 @@ public struct NarrationPracticeView: View {
         )
     }
 
+    /// Toggles microphone recording via `SpeechAudioRecorder`, saving the WAV URL on stop.
     private func toggleRecording() {
         if isListening {
             if let url = audioRecorder.stopRecording() {
@@ -197,6 +205,8 @@ public struct NarrationPracticeView: View {
         }
     }
 
+    /// Stops any active recording, analyzes the WAV via `StutterDetectorClient`,
+    /// computes the 0–10 fluency score, and presents the analysis summary.
     @MainActor
     private func completeAndAnalyze() async {
         if isListening {
@@ -213,6 +223,7 @@ public struct NarrationPracticeView: View {
                 let newWords = state.recordDetectedStutterWords(from: result)
                 detectedWordsInSession = newWords
                 let totalWords = result.transcript.count
+                // Compute 0–10 smoothness score from stuttered words vs. total spoken words.
                 let smooth = AppState.smoothScore(
                     stutteredWordCount: newWords.count,
                     totalWordsSpoken: totalWords
@@ -229,6 +240,7 @@ public struct NarrationPracticeView: View {
                 computedScoreText = "0.0"
                 speechAnalysisSubtitle = "Unable to calculate score. Start the stutter API server to analyze fluency."
             }
+            // Remove temporary WAV file after analysis completes.
             try? FileManager.default.removeItem(at: url)
             recordedAudioURL = nil
             isAnalyzingSpeech = false
@@ -275,6 +287,7 @@ final class CameraPreviewView: UIView {
         layer as! AVCaptureVideoPreviewLayer
     }
 
+    /// Requests video permission if needed and starts the front-camera session.
     func startSession() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
@@ -291,6 +304,7 @@ final class CameraPreviewView: UIView {
         }
     }
 
+    /// Stops the capture session on a background queue to avoid blocking the main thread.
     func stopSession() {
         guard session.isRunning else { return }
         DispatchQueue.global(qos: .userInitiated).async { [session] in
@@ -298,6 +312,7 @@ final class CameraPreviewView: UIView {
         }
     }
 
+    /// Configures the `.high` preset with the front wide-angle camera once, then starts running.
     private func configureAndStart() {
         guard !isConfigured else {
             startRunning()
@@ -334,6 +349,7 @@ final class CameraPreviewView: UIView {
 }
 
 // MARK: - On-Device FoundationModels Question Generator
+/// Errors raised when on-device narration prompt generation is unavailable or fails.
 private enum NarrationQuestionError: LocalizedError {
     case unsupportedOS
     case modelUnavailable
@@ -351,11 +367,13 @@ private enum NarrationQuestionError: LocalizedError {
     }
 }
 
+/// Generates a single difficulty-tailored narration prompt using Apple's on-device `LanguageModelSession`.
 enum NarrationQuestionGenerator {
     private static var isRunningInPreviews: Bool {
         ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
     }
 
+    /// Generates one concise, relatable question (under 18 words) suited to `difficulty` (`Easy`, `Medium`, `Hard`).
     static func generateQuestion(difficulty: String) async throws -> String {
         guard !isRunningInPreviews else {
             throw NarrationQuestionError.modelUnavailable
@@ -423,6 +441,7 @@ enum NarrationQuestionGenerator {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'"))
 
+            // Truncate after the first question mark to enforce a single-sentence prompt.
             if let qMark = cleaned.firstIndex(of: "?") {
                 cleaned = String(cleaned[...qMark])
             }

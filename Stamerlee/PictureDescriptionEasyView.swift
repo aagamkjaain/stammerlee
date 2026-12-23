@@ -8,8 +8,17 @@ import FoundationModels
 #endif
 
 // MARK: - Picture Description Practice
-/// Picture-description practice fetching a random Unsplash image and generating
-/// an on-device Vision + Apple FoundationModels speaking question about it.
+/// Picture-description practice that pairs a random Unsplash scene photo with
+/// three on-device Vision + Apple FoundationModels speaking questions.
+///
+/// Exercise flow:
+/// 1. Reuse the prefetched `PictureDescriptionPromptPayload` (or fetch on demand).
+/// 2. Display one question at a time; tapping the mic captures a WAV file and live
+///    `SFSpeechRecognizer` transcript via `LiveSpeechRecorder`.
+/// 3. Stopping the mic saves the turn WAV and auto-advances to the next question.
+/// 4. Tapping Finish submits all recorded turn WAVs to `StutterDetectorClient`,
+///    aggregates unique stuttered words for BeatBuddy, computes the 0–10 smoothness
+///    score, and presents `ExerciseAnalysisSkeletonView`.
 public struct PictureDescriptionEasyView: View {
     @Bindable public var state: AppState
     @State private var isAnalysisVisible = false
@@ -64,6 +73,7 @@ public struct PictureDescriptionEasyView: View {
                     state.navigate(to: .homeDashboard, forward: false)
                 }
                 Spacer()
+                // Allow revisiting the previous question if the user wants to re-record an answer.
                 if currentQuestionIndex > 0 && !isAnalyzingSpeech {
                     Button {
                         if isListening {
@@ -166,6 +176,10 @@ public struct PictureDescriptionEasyView: View {
         )
     }
 
+    /// Starts or stops `LiveSpeechRecorder` for the active question.
+    ///
+    /// When stopping, appends the recorded WAV URL to `recordedAudioURLs` and
+    /// automatically advances `currentQuestionIndex` to the next follow-up question.
     private func toggleRecording() {
         if isListening {
             if let url = liveRecorder.stop() {
@@ -196,6 +210,8 @@ public struct PictureDescriptionEasyView: View {
         }
     }
 
+    /// Stops any active recording, analyzes all recorded question turns via `StutterDetectorClient`,
+    /// deduplicates detected stuttered words, records the `.pictureDescription` score, and shows analysis.
     @MainActor
     private func finishAndAnalyze() async {
         if isListening {
@@ -213,6 +229,7 @@ public struct PictureDescriptionEasyView: View {
             var totalEvents = 0
             var anySucceeded = false
 
+            // Analyze each question's WAV independently and merge word counts/events across turns.
             for url in recordedAudioURLs {
                 if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: url) {
                     anySucceeded = true
@@ -227,12 +244,14 @@ public struct PictureDescriptionEasyView: View {
                         }
                     }
                 }
+                // Clean up temporary WAV file once analyzed.
                 try? FileManager.default.removeItem(at: url)
             }
             recordedAudioURLs.removeAll()
 
             if anySucceeded {
                 detectedWordsInSession = allSessionWords
+                // Compute 0–10 smoothness score from unique stuttered words vs. total spoken words.
                 let smooth = AppState.smoothScore(
                     stutteredWordCount: allSessionWords.count,
                     totalWordsSpoken: totalWordsSpoken
@@ -310,6 +329,7 @@ public struct PictureDescriptionEasyView: View {
         }
     }
 
+    /// Uses the prefetched `PictureDescriptionPromptPayload` when present, or fetches a new one.
     @MainActor
     private func loadPictureAndQuestion() async {
         currentQuestionIndex = 0
@@ -333,6 +353,7 @@ public struct PictureDescriptionEasyView: View {
 }
 
 // MARK: - Picture Description Payload
+/// Combined Unsplash photo metadata, downloaded `UIImage`, and generated speaking questions.
 public struct PictureDescriptionPromptPayload {
     public let photo: UnsplashPhoto
     public let image: UIImage
@@ -340,6 +361,7 @@ public struct PictureDescriptionPromptPayload {
 }
 
 // MARK: - Unsplash API Models & Service
+/// Metadata for a random photo returned by the Unsplash `/photos/random` endpoint.
 public struct UnsplashPhoto: Codable, Identifiable, Sendable {
     public let id: String
     public let description: String?
@@ -356,6 +378,7 @@ public struct UnsplashPhoto: Codable, Identifiable, Sendable {
     }
 }
 
+/// Image URLs at various resolutions returned by Unsplash.
 public struct UnsplashURLs: Codable, Sendable {
     public let raw: String
     public let full: String
@@ -364,11 +387,13 @@ public struct UnsplashURLs: Codable, Sendable {
     public let thumb: String
 }
 
+/// Photographer attribution returned by Unsplash.
 public struct UnsplashUser: Codable, Sendable {
     public let name: String
     public let username: String
 }
 
+/// Errors raised while authenticating with or downloading from the Unsplash API.
 enum UnsplashError: LocalizedError {
     case missingAPIKey
     case invalidURL
@@ -389,6 +414,7 @@ enum UnsplashError: LocalizedError {
     }
 }
 
+/// Lightweight client for fetching random everyday-scene photos from Unsplash.
 final class UnsplashImageService {
     /// Reads `UNSPLASH_ACCESS_KEY` from process environment, bundled `.env`, Info.plist,
     /// or the local `.env` file when running in Simulator.
@@ -526,6 +552,7 @@ final class UnsplashImageService {
 }
 
 // MARK: - On-Device Vision + FoundationModels Image Question Generator
+/// Output of on-device image analysis and speaking-question generation.
 public struct ImageQuestionResult: Sendable {
     public let detectedLabels: [String]
     public let detectedText: [String]
@@ -548,7 +575,10 @@ enum ImageAnalysisError: LocalizedError {
     }
 }
 
+/// Generates 3 grounded speaking questions for an image using Vision + Apple FoundationModels,
+/// falling back to deterministic template questions if Apple Intelligence is unavailable.
 final class OnDeviceImageQuestionGenerator {
+    /// Runs Vision classification, OCR, and human detection on `image`, then generates 3 questions.
     func analyzeAndGenerateQuestion(
         image: UIImage,
         imageCaptionHint: String? = nil
@@ -586,6 +616,7 @@ final class OnDeviceImageQuestionGenerator {
         )
     }
 
+    /// Extracts up to 6 scene labels (`confidence >= 0.35`), 4 OCR text snippets, and human count.
     private func analyzeImageWithVision(cgImage: CGImage) async -> ([String], [String], Int) {
         await Task.detached(priority: .userInitiated) {
             let classifyRequest = VNClassifyImageRequest()
@@ -593,6 +624,7 @@ final class OnDeviceImageQuestionGenerator {
             textRequest.recognitionLevel = .fast
             let humanRequest = VNDetectHumanRectanglesRequest()
 
+            // Force CPU execution on Simulator to avoid Espresso GPU context failures.
             #if targetEnvironment(simulator)
             classifyRequest.usesCPUOnly = true
             textRequest.usesCPUOnly = true
@@ -628,6 +660,8 @@ final class OnDeviceImageQuestionGenerator {
         ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
     }
 
+    /// Prompts `LanguageModelSession` with strict fact-grounding rules so questions only
+    /// reference objects, text, or people actually detected in the image.
     private func generateQuestionsWithAppleFoundationModel(
         labels: [String],
         texts: [String],
@@ -689,6 +723,7 @@ final class OnDeviceImageQuestionGenerator {
         return nil
     }
 
+    /// Builds 3 deterministic fallback questions when FoundationModels is unavailable.
     private func buildFallbackQuestions(
         labels: [String],
         personCount: Int,
@@ -718,6 +753,8 @@ final class OnDeviceImageQuestionGenerator {
 }
 
 // MARK: - Live Speech-to-Text + Audio File Recorder
+/// Captures microphone audio to a temporary `.wav` file while streaming buffers
+/// to `SFSpeechAudioBufferRecognitionRequest` for live on-screen transcription.
 @MainActor
 private final class LiveSpeechRecorder {
     private var audioEngine = AVAudioEngine()
@@ -744,6 +781,8 @@ private final class LiveSpeechRecorder {
             }
         }
 
+        // Use .playAndRecord with .measurement so input gain is uncolored for WAV capture
+        // and any background audio is ducked cleanly.
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers])
         try session.setActive(true)
@@ -774,6 +813,7 @@ private final class LiveSpeechRecorder {
             }
         }
 
+        // Single 1024-sample tap writes raw PCM to disk and feeds live speech recognition simultaneously.
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             try? file.write(from: buffer)
             request?.append(buffer)

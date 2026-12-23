@@ -10,6 +10,7 @@ import FoundationModels
 #endif
 
 // MARK: - Dial Chat Message
+/// A single conversational turn displayed in the Dial Scene transcript list.
 public struct DialChatMessage: Identifiable, Equatable {
     public let id: UUID
     public let speaker: String
@@ -25,6 +26,18 @@ public struct DialChatMessage: Identifiable, Equatable {
 }
 
 // MARK: - Dial Scene Conversation Engine (Apple FoundationModels + Speech + TTS)
+/// Coordinates multi-turn phone-call roleplay for Dial Scene.
+///
+/// Responsibilities:
+/// - **LLM Dialogue**: Prewarms and drives an on-device `LanguageModelSession` (with
+///   rule-based `dynamicConversationalReply` fallback) and paces calls to wrap up
+///   around ~2–2.5 minutes or 6–8 user turns.
+/// - **Audio Capture & STT**: Records each user turn to a temporary `.wav` file via
+///   `AVAudioEngine` while streaming live transcription through `SFSpeechRecognizer`
+///   (falling back to `StutterDetectorClient` Whisper transcription if needed).
+/// - **TTS & Ambience**: Speaks bot replies with Kokoro TTS (`StutterDetectorClient.synthesizeSpeech`)
+///   and `AVAudioPlayer`, falling back to `AVSpeechSynthesizer`, while looping `ambience.mp3`
+///   and ducking its volume whenever the user's microphone is open.
 @MainActor
 @Observable
 public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
@@ -89,6 +102,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     }
 
     // MARK: - Start / Reset Scenario
+    /// Resets conversation state, prewarms `LanguageModelSession` with the scenario persona,
+    /// starts background `ambience.mp3` (for real calls), and speaks the opening greeting.
     public func startScenario(_ scenario: String, isIntroDemo: Bool = false) {
         stopAllAudio()
         currentScenario = scenario
@@ -131,6 +146,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
     }
 
+    /// Stops all active audio playback, recording, timers, and speech synthesis,
+    /// and deactivates the `AVAudioSession`.
     public func stopAllAudio() {
         listeningSetupTask?.cancel()
         listeningSetupTask = nil
@@ -175,6 +192,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
     }
 
+    /// Opens the microphone for a user turn, interrupts any bot TTS, and ducks `ambiencePlayer`.
     public func startListening() {
         guard !isListening else { return }
         ttsTask?.cancel()
@@ -191,6 +209,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         lastTranscriptChangeTime = .distantPast
         lastAudioSpeechTime = .distantPast
         isListening = true
+        // Duck background ambience during user speech so mic input stays clear.
         ambiencePlayer?.setVolume(0.025, fadeDuration: 0.25)
         statusHint = "Listening... Speak now, then tap mic to send"
 
@@ -212,6 +231,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
     }
 
+    /// Starts hands-free listening (used in intro mode) and auto-sends after 1.0 s of silence.
     public func startListeningWithAutoStop() {
         startListening()
         autoStopSilenceTask?.cancel()
@@ -231,9 +251,12 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
     }
 
+    /// Stops mic capture, restores ambience volume, flushes final STT text (with Whisper
+    /// fallback if `SFSpeechRecognizer` is empty), and dispatches `processUserTurn`.
     public func stopListeningAndSend() {
         guard isListening else { return }
         isListening = false
+        // Restore normal background ambience volume once the user finishes speaking.
         ambiencePlayer?.setVolume(0.06, fadeDuration: 0.35)
         listeningSetupTask?.cancel()
         listeningSetupTask = nil
@@ -284,6 +307,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     }
 
     // MARK: - Process Turn with Apple LanguageModelSession
+    /// Appends the user's turn, evaluates multi-turn pacing/wrap-up thresholds, generates
+    /// the bot reply (FoundationModels or fallback), and speaks it via TTS.
     private func processUserTurn(_ userText: String) async {
         withAnimation(.spring(response: 0.4, dampingFraction: 0.78)) {
             messages.append(DialChatMessage(speaker: "You", text: userText, isUser: true))
@@ -295,6 +320,9 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
             statusHint = "\(botSpeakerName) is replying..."
         }
 
+        // Multi-turn pacing thresholds:
+        // - Wrap up gently around 2 minutes (120 s) or 6+ user turns.
+        // - End the call after 2.5 minutes (150 s), 8+ user turns, or an explicit goodbye.
         let elapsed = conversationStartTime.map { Date().timeIntervalSince($0) } ?? 0
         let lowerUser = userText.lowercased()
         let userSignaledGoodbye = userTurnCount >= 2 && (
@@ -372,6 +400,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
     }
 
+    /// Waits for the final goodbye TTS to finish, pauses 0.9 s, then sets `isConversationEnded`.
     private func scheduleSmoothEndAfterSpeech() {
         endConversationTask?.cancel()
         endConversationTask = Task { @MainActor [weak self] in
@@ -398,6 +427,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         return true
     }
 
+    /// Configures `.playAndRecord` with `.mixWithOthers`, installs an `AVAudioEngine` tap
+    /// to write the turn WAV and compute RMS dBFS for VAD, and starts `SFSpeechRecognizer`.
     private func beginAudioEngineRecording() throws {
         stopRecordingCleanup()
 
@@ -448,6 +479,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
             request?.append(buffer)
             try? audioFile?.write(from: buffer)
 
+            // Compute RMS power in dBFS to detect speech even before STT emits partial text.
             if let channelData = buffer.floatChannelData?[0] {
                 let frameLength = Int(buffer.frameLength)
                 if frameLength > 0 {
@@ -521,6 +553,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     }
 
     // MARK: - Scenario Background Ambience (Bundled ambience.mp3)
+    /// Starts looping `ambience.mp3` at low volume (`0.06`, ducked to `0.025` while listening).
     private func startAmbience(for scenario: String) {
         ambiencePlayer?.stop()
         ambiencePlayer = nil
@@ -542,6 +575,8 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
     }
 
     // MARK: - Bot Text-to-Speech (Kokoro TTS primary, AVSpeechSynthesizer fallback)
+    /// Synthesizes `text` via Kokoro TTS (`StutterDetectorClient`), falling back to
+    /// `AVSpeechSynthesizer` on error, and invokes `onReadyToShow` as playback begins.
     private func speakBotText(_ text: String, onReadyToShow: (@MainActor () -> Void)? = nil) {
         guard isVoiceOutputEnabled else {
             onReadyToShow?()
@@ -610,6 +645,7 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
         }
     }
 
+    /// Plays `spokenString` using the highest-quality available `en-US` Apple TTS voice.
     private func speakWithAppleFallback(_ spokenString: String) {
         configurePlaybackAudioSession()
         let utterance = AVSpeechUtterance(string: spokenString)
@@ -891,13 +927,22 @@ public final class DialSceneConversationEngine: NSObject, AVSpeechSynthesizerDel
 // 3. Simulated phone conversation: Bot says "Hi, how are you?" -> user speaks -> bot speaks -> user speaks -> bot says "bye bye"
 // 4. "Well done!" celebration with Confetti explosion and 3-4s gap before real practice
 
+/// Discrete steps in the four-screen Dial Scene onboarding flow.
 public enum DialSceneFlowStep: Int, CaseIterable {
+    /// Welcome screen introducing Dial Scene.
     case intro = 1
+    /// Quick explanation of the simulated phone-call format.
     case encouragement = 2
+    /// Hands-free interactive demo call with `DialSceneConversationEngine`.
     case conversation = 3
+    /// Celebration screen with confetti that transitions into scenario selection.
     case wellDone = 4
 }
 
+/// Four-step animated onboarding experience for Dial Scene.
+///
+/// Runs a brief hands-free demo call using `DialSceneConversationEngine` before
+/// handing off to `DialSceneView`'s scenario picker.
 public struct DialSceneIntroView: View {
     @Bindable public var state: AppState
     public var onBack: (() -> Void)? = nil
@@ -1174,6 +1219,7 @@ public struct DialSceneIntroView: View {
                 introEngine.startListeningWithAutoStop()
             }
         }
+        // Automatically open the hands-free mic once the caller finishes the opening greeting.
         .onChange(of: introEngine.isBotSpeaking) { wasSpeaking, isSpeaking in
             if wasSpeaking && !isSpeaking && introEngine.userTurnCount == 0 && !introEngine.isListening && !introEngine.isBotThinking {
                 introEngine.startListeningWithAutoStop()
@@ -1491,7 +1537,8 @@ public struct DialSceneIntroView: View {
 }
 
 // MARK: - Dial Scene
-/// Conversation practice unlocked alongside Picture Description.
+/// Multi-turn phone-call roleplay exercise with scenario selection, live speech/LLM
+/// conversation, Kokoro TTS + ambience ducking, and post-call stutter analysis.
 public struct DialSceneView: View {
     @Bindable public var state: AppState
 
@@ -1795,6 +1842,9 @@ public struct DialSceneView: View {
         }
     }
 
+    /// Stops audio, submits all recorded user-turn WAVs to `StutterDetectorClient`,
+    /// deduplicates detected stuttered words, computes the 0–10 smoothness score,
+    /// records `.dialScene` progress, and transitions to `analysisView`.
     @MainActor
     private func finishAndAnalyze() async {
         engine.stopAllAudio()
@@ -1807,6 +1857,7 @@ public struct DialSceneView: View {
             var totalEvents = 0
             var anySucceeded = false
 
+            // Analyze each recorded user turn and merge stutter events/words across the call.
             for url in urls {
                 if let result = try? await StutterDetectorClient().analyzeAudio(fileURL: url) {
                     anySucceeded = true
@@ -1821,11 +1872,13 @@ public struct DialSceneView: View {
                         }
                     }
                 }
+                // Remove temporary turn WAV file after analysis.
                 try? FileManager.default.removeItem(at: url)
             }
 
             detectedWordsInSession = allSessionWords
             if anySucceeded {
+                // Compute 0–10 smoothness score from unique stuttered words vs. total spoken words.
                 let smooth = AppState.smoothScore(
                     stutteredWordCount: allSessionWords.count,
                     totalWordsSpoken: totalWordsSpoken

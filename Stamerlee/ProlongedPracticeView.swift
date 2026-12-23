@@ -6,11 +6,16 @@ import SwiftUI
 // =============================================================================
 
 // MARK: - 1. Prolonged Practice Screen (Supports Words, Sentences & Paragraphs)
+/// A single Prolonged Speech prompt pairing its visually stretched display text
+/// (e.g., `"Ssssweet"`) with the canonical target text sent to forced alignment.
 public struct ProlongedSpeechPrompt: Sendable, Hashable {
     public let display: String
     public let canonical: String
 }
 
+/// Hosts the Prolonged Speech practice session for the selected difficulty (`Words`, `Sentences`, or `Paragraphs`).
+/// Loads or consumes prefetched prompts, delegates recording/gating to `SpeakPracticeScreen`,
+/// verifies initial-sound prolongation via `StutterDetectorClient`, and computes the 0–10 session score.
 public struct ProlongedPracticeView: View {
     @Bindable public var state: AppState
     @State private var fetchedPrompts: [ProlongedSpeechPrompt] = []
@@ -54,6 +59,8 @@ public struct ProlongedPracticeView: View {
                         if state.selectedDifficulty == "Words" {
                             state.hasAttemptedProlongedEasy = true
                         }
+                        // Score calculation: sum per-prompt credits (1.0 minus 0.15 per failed attempt,
+                        // floored at 0.55), normalize across total prompts onto a 0–10 scale, and round to 1 decimal.
                         let total = max(fetchedPrompts.count, 1)
                         if !earnedCredits.isEmpty || !currentPromptAttempts.isEmpty {
                             let sumCredits = earnedCredits.values.reduce(0, +)
@@ -72,11 +79,13 @@ public struct ProlongedPracticeView: View {
                             : ""
                         guard !canonical.isEmpty else { return (false, nil) }
                         do {
+                            // Send the recorded WAV clip to the alignment backend to verify initial vowel/sound prolongation.
                             let res = try await StutterDetectorClient().alignProlongedAudio(
                                 fileURL: audioURL,
                                 targetText: canonical
                             )
                             if res.isProlonged {
+                                // Reward smooth prolongation; each prior failed attempt reduces credit by 0.15 (min 0.55).
                                 let fails = currentPromptAttempts[index, default: 0]
                                 let credit = max(0.55, 1.0 - Double(fails) * 0.15)
                                 earnedCredits[index] = credit
@@ -90,6 +99,7 @@ public struct ProlongedPracticeView: View {
                     },
                     onPromptSkipped: { index, _ in
                         guard index < fetchedPrompts.count else { return }
+                        // Track skipped prompt words as difficult words for future Beat Buddy / practice targeting.
                         let words = fetchedPrompts[index].canonical
                             .components(separatedBy: CharacterSet.alphanumerics.inverted)
                             .filter { !$0.isEmpty }
@@ -171,6 +181,8 @@ public struct ProlongedPracticeView: View {
         .preferredColorScheme(.dark)
     }
 
+    /// Consumes prefetched prompts for the current level if available and triggers a background refill;
+    /// otherwise fetches a fresh batch from `AppState`.
     @MainActor
     private func loadPrompts() async {
         if let cached = state.prefetchedProlongedPrompts[level], !cached.isEmpty {
@@ -205,6 +217,8 @@ private struct DummyJSONQuote: Decodable {
     let quote: String
 }
 
+/// Fetches random words and quotes from public APIs and builds `ProlongedSpeechPrompt` items
+/// with visually stretched initial letters to cue prolonged onset.
 enum ProlongedSpeechAPIService {
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -254,6 +268,8 @@ enum ProlongedSpeechAPIService {
         let tags: [String]?
     }
 
+    /// Fetches 10 everyday words from Datamuse (frequency >= 15.0, 4–7 ASCII letters),
+    /// falling back to `random-word-api` endpoints if Datamuse fails or returns no matches.
     static func fetchRandomWords(count: Int) async throws -> [String] {
         // 1. Prefer high-frequency everyday spoken words from Datamuse
         let everydayTopics = ["home", "food", "work", "family", "morning", "coffee", "travel", "music", "friend", "weather"]
@@ -313,6 +329,7 @@ enum ProlongedSpeechAPIService {
         throw ProlongedSpeechAPIError.emptyResults
     }
 
+    /// Fetches random quotes from DummyJSON, trimming to the first sentence unless `preferLonger` is `true`.
     private static func fetchRandomSentences(count: Int, preferLonger: Bool) async throws -> [String] {
         guard let url = URL(string: "https://dummyjson.com/quotes/random/\(count)") else {
             throw ProlongedSpeechAPIError.invalidURL
@@ -339,6 +356,7 @@ enum ProlongedSpeechAPIService {
 }
 
 // MARK: - 2. Analysis / Results Screen ("pro res" / "prolonged speech blocks...")
+/// Displays the 0–10 Prolonged Speech session score and persists it to `AppState` for the active difficulty.
 public struct ProlongedAnalysisView: View {
     @Bindable public var state: AppState
 

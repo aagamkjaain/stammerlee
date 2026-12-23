@@ -1,7 +1,9 @@
 import SwiftUI
 
 // MARK: - Prolonged Speech Difficulty View (Screenshot 4: "pro speech screen")
-/// Difficulty selection screen for the Easy, Medium, and Hard exercises.
+/// Difficulty selection screen for the Words, Sentences, and Paragraphs Prolonged Speech exercises.
+/// Levels unlock sequentially (Words -> Sentences -> Paragraphs) as each tier is completed,
+/// and unlocked prompt sets are prefetched on appear so practice starts without waiting.
 public struct ProlongedSpeechDifficultyView: View {
     @Bindable public var state: AppState
     
@@ -70,6 +72,7 @@ public struct ProlongedSpeechDifficultyView: View {
             }
         }
         .onAppear {
+            // Warm the prompt cache for all currently unlocked difficulty tiers.
             state.prefetchUnlockedProlongedLevels()
         }
         .alert("Level Locked", isPresented: $showLockedAlert) {
@@ -80,9 +83,11 @@ public struct ProlongedSpeechDifficultyView: View {
     }
     
     // MARK: - Level Locking Logic
+    /// Returns `true` when the user must complete an earlier tier before entering `difficulty`.
     private func isLevelLocked(_ difficulty: String) -> Bool {
         switch difficulty {
         case "Words":
+            // Entry tier is always unlocked.
             return false
         case "Sentences":
             return !state.completedProlongedDifficulties.contains("Words")
@@ -93,6 +98,7 @@ public struct ProlongedSpeechDifficultyView: View {
         }
     }
 
+    /// Presents an alert explaining which prerequisite tier unlocks the tapped card.
     private func triggerLockedAlert(difficulty: String) {
         switch difficulty {
         case "Sentences":
@@ -106,6 +112,7 @@ public struct ProlongedSpeechDifficultyView: View {
     }
 
     // MARK: - Difficulty Card
+    /// Wraps `DifficultyCard` with lock and completion state for a single difficulty tier.
     private func difficultyCard(
         title: String,
         isLocked: Bool,

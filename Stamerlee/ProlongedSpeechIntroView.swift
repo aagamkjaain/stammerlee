@@ -7,6 +7,7 @@ import SwiftUI
 // 3. Word practice ("sweet" with sound stretching) + billowing cloud banks & purple mic
 // 4. "Well done!" celebration with Confetti particle explosion, radiant starburst & automatic redirection to Words / Sentences / Paragraphs screen
 
+/// The four sequential stages of the Prolonged Speech interactive onboarding flow.
 public enum ProlongedFlowStep: Int, CaseIterable {
     case intro = 1
     case encouragement = 2
@@ -14,6 +15,9 @@ public enum ProlongedFlowStep: Int, CaseIterable {
     case wellDone = 4
 }
 
+/// Interactive 4-step cloud onboarding experience for Prolonged Speech.
+/// Guides the user through an intro, a quick demo prompt (`"Ssssweet"`), live microphone recording
+/// with forced-alignment verification, and a confetti celebration before entering difficulty selection.
 public struct ProlongedSpeechIntroView: View {
     @Bindable public var state: AppState
 
@@ -209,6 +213,9 @@ public struct ProlongedSpeechIntroView: View {
     }
 
     // MARK: - Step 3: Practice Word & Purple Microphone Screen (Real Forced Alignment Demo)
+    /// Interactive demo step for `"Ssssweet"`.
+    /// Highlights the stretched characters proportionally to `spokenProgress`, shows alignment feedback,
+    /// and reveals a `"Skip Demo"` escape hatch after 4 failed attempts.
     private func practiceContent(w: CGFloat, h: CGFloat) -> some View {
         let prompt = demoStretchedDisplay
         let highlightedCount: Int = {
@@ -387,6 +394,7 @@ public struct ProlongedSpeechIntroView: View {
         }
     }
 
+    /// Marks the Prolonged Speech intro as seen and navigates to the difficulty selection screen.
     // Redirect to the "Words, Sentences, Paragraphs" screen
     private func redirectToDifficulty() {
         state.hasSeenProlongedSpeechIntro = true
@@ -545,6 +553,7 @@ public struct ProlongedSpeechIntroView: View {
     }
 
     // MARK: - Step Helpers
+    /// Transitions to `next` with a spring animation and fires confetti when reaching `.wellDone`.
     private func goToStep(_ next: ProlongedFlowStep) {
         withAnimation(.spring(response: 0.72, dampingFraction: 0.8)) {
             step = next
@@ -554,6 +563,9 @@ public struct ProlongedSpeechIntroView: View {
         }
     }
 
+    /// Starts microphone recording for the demo word and monitors RMS power every 100ms.
+    /// Speech above `-38.0 dB` advances `spokenProgress`; once speech is detected, 8 consecutive
+    /// silent ticks (~0.8s) automatically stop recording and trigger forced-alignment verification.
     private func startDemoListening() {
         guard !isCheckingAlignment, !isListening, step == .practice else { return }
         speakTask?.cancel()
@@ -576,10 +588,12 @@ public struct ProlongedSpeechIntroView: View {
 
                         if let db = audioRecorder.averagePowerDecibels() {
                             if db > -38.0 {
+                                // Active speech detected: reset silence counter and advance visual highlight.
                                 hasDetectedSpeech = true
                                 silentTicks = 0
                                 spokenProgress = min(1.0, spokenProgress + 0.045)
                             } else if hasDetectedSpeech {
+                                // Post-speech silence gating: auto-stop after ~0.8s (8 x 100ms).
                                 silentTicks += 1
                                 if silentTicks >= 8 {
                                     break
@@ -600,6 +614,8 @@ public struct ProlongedSpeechIntroView: View {
         }
     }
 
+    /// Awaits any in-flight recorder startup, stops recording, and sends the WAV clip to
+    /// `StutterDetectorClient().alignProlongedAudio` to verify initial-sound prolongation.
     @MainActor
     private func stopDemoRecordingAndCheck() {
         let pendingStart = recordingStartTask
@@ -608,6 +624,7 @@ public struct ProlongedSpeechIntroView: View {
         pulseMic = false
 
         Task { @MainActor in
+            // Ensure `startRecording()` finishes before calling `stopRecording()`.
             await pendingStart?.value
             guard let recordedURL = audioRecorder.stopRecording() else {
                 return
@@ -642,7 +659,8 @@ public struct ProlongedSpeechIntroView: View {
 }
 
 // MARK: - Glass Action Button
-// Frosted translucent acrylic background with crisp gloss highlight, #available glass style, and pop spring effect
+/// Frosted translucent capsule/rounded CTA button using native `.glass` on iOS 26+
+/// and a material + purple gradient fallback on earlier OS versions.
 public struct GlassActionButton: View {
     public let title: String
     public let icon: String?
@@ -726,6 +744,7 @@ public struct GlassActionButton: View {
 }
 
 // MARK: - Natural Star Twinkle Component
+/// Renders a star or mote asset that continuously pulses scale, opacity, and glow after an initial delay.
 public struct TwinklingStarView: View {
     public let assetName: String
     public let size: CGFloat

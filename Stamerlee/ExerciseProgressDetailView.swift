@@ -3,21 +3,29 @@ import UIKit
 
 // MARK: - Exercise Progress Detail View
 /// Detailed progress analytics screen for an individual exercise (Picture Description, Prolonged Speech, Dial Scene, Narration).
-/// Matches the high-score trophy card, weekly curved progress chart, progress overview card, and Practice Again CTA.
+///
+/// Displays a dark gradient header, exercise icon and title, a High Score trophy card,
+/// and a Weekly Average bar chart backed by `AppState.weeklyAverageBuckets(for:)`.
 public struct ExerciseProgressDetailView: View {
+    /// Shared observable application state providing scores and navigation.
     @Bindable public var state: AppState
+    /// Tracks whether the view's entrance animation has been triggered.
     @State private var didAppearContent = false
+    /// Index of the currently highlighted week bar in `WeeklyBarChart`.
     @State private var selectedWeekIndex: Int? = 0
     
+    /// Creates the detail view bound to the shared `AppState`.
     public init(state: AppState) {
         self.state = state
     }
     
+    /// The exercise currently selected on the Profile Summary grid.
     private var exercise: ExerciseDetailType {
         state.selectedExerciseDetail
     }
     
-    /// Highest recorded score for this exercise
+    /// Highest recorded score for this exercise, checking `recentScores`, `lastScore`,
+    /// and `prolongedEasyScore` (for Prolonged Speech) before defaulting to `0.0`.
     private var highScore: Double {
         let recent = state.recentScores(for: exercise)
         if let maxRecent = recent.max() {
@@ -32,6 +40,7 @@ public struct ExerciseProgressDetailView: View {
         return 0.0
     }
     
+    /// Ordered weekly average buckets `(label, average)` computed by `AppState` for `exercise`.
     private var weeklyBuckets: [(label: String, average: Double?)] {
         state.weeklyAverageBuckets(for: exercise)
     }
@@ -74,6 +83,7 @@ public struct ExerciseProgressDetailView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
+            // Pre-select the week with the highest average score before animating in.
             updateSelectedWeek()
             withAnimation(.spring(response: 0.52, dampingFraction: 0.82)) {
                 didAppearContent = true
@@ -82,6 +92,7 @@ public struct ExerciseProgressDetailView: View {
     }
     
     // MARK: - Top Header Image
+    /// Decorative header banner with asset fallbacks and a bottom gradient fade into `backgroundDark`.
     @ViewBuilder
     private var headerImageView: some View {
         Group {
@@ -113,6 +124,7 @@ public struct ExerciseProgressDetailView: View {
     }
     
     // MARK: - Top Bar
+    /// Top navigation row with a back button returning to `ProfileView`.
     private var topBar: some View {
         HStack {
             Button {
@@ -135,6 +147,7 @@ public struct ExerciseProgressDetailView: View {
     }
     
     // MARK: - Header Info
+    /// Displays the selected exercise's 3D icon and title below the back bar.
     private var headerSection: some View {
         HStack(alignment: .center, spacing: 16) {
             Group {
@@ -160,6 +173,7 @@ public struct ExerciseProgressDetailView: View {
         }
     }
     
+    /// Selects the week bucket index with the highest non-nil average score, or `0` if none exist.
     private func updateSelectedWeek() {
         let buckets = weeklyBuckets
         if let best = buckets.enumerated().compactMap({ idx, item in item.average.map { (idx, $0) } }).max(by: { $0.1 < $1.1 }) {
@@ -170,6 +184,7 @@ public struct ExerciseProgressDetailView: View {
     }
 
     // MARK: - 1. High Score Card
+    /// Glass-styled card highlighting the user's all-time high score for the selected exercise.
     private var highScoreCard: some View {
         HStack(alignment: .center, spacing: 14) {
             trophyIconView
@@ -213,6 +228,7 @@ public struct ExerciseProgressDetailView: View {
         }
     }
     
+    /// Loads the trophy asset via asset catalog, bundle resources, or `#filePath` preview fallback.
     private func loadTrophyImage() -> UIImage? {
         if let image = UIImage(named: "trophy") ?? UIImage(named: "trophy.png") {
             return image
@@ -248,6 +264,7 @@ public struct ExerciseProgressDetailView: View {
     
     
     // MARK: - 2. Exercise Progress Card (Bar Chart)
+    /// Card containing the "Weekly Average" header and interactive `WeeklyBarChart`.
     private var exerciseProgressCard: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -272,6 +289,7 @@ public struct ExerciseProgressDetailView: View {
     }
     
     // MARK: - Glass Card Styling Helper
+    /// Frosted light card background with a subtle diagonal white border gradient and drop shadow.
     private func glassCardBackground(cornerRadius: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(Color(red: 248 / 255, green: 249 / 255, blue: 255 / 255).opacity(0.94))
@@ -295,11 +313,14 @@ public struct ExerciseProgressDetailView: View {
     
     
 // MARK: - Weekly Bar Chart (Dynamic score-based gradient intensity)
+/// Interactive vertical bar chart rendering weekly average scores (`0...10`) with
+/// tap-to-select highlighting and score-scaled purple gradients.
 private struct WeeklyBarChart: View {
     let scores: [Double?]
     let labels: [String]
     @Binding var selectedIndex: Int?
     
+    /// Maximum rendered height (in points) for a perfect `10.0` score bar.
     private let maxBarHeight: CGFloat = 130
     
     var body: some View {
@@ -362,7 +383,8 @@ private struct WeeklyBarChart: View {
         }
     }
     
-    /// Maps score from light lavender (low score) to deep vibrant purple (high score)
+    /// Maps `score` from light lavender (low score) to deep vibrant purple (high score),
+    /// using a muted neutral lavender gradient when `score` is `nil`.
     private func barGradient(for score: Double?) -> LinearGradient {
         guard let score else {
             return LinearGradient(
@@ -405,6 +427,8 @@ private struct WeeklyBarChart: View {
         )
     }
     
+    /// Computes bar height in points: `24` for unattempted (`nil`) weeks, otherwise scaled
+    /// linearly between `40` and `maxBarHeight` (`130`) across scores `0...10`.
     private func computeBarHeight(score: Double?) -> CGFloat {
         guard let score else { return 24 }
         let minH: CGFloat = 40

@@ -1,4 +1,8 @@
-"""Kokoro ONNX text-to-speech helper for Dial Scene."""
+"""Kokoro ONNX text-to-speech helper for Dial Scene.
+
+Lazily downloads the Kokoro v1.0 ONNX model and voice pack on first use, caches
+the runtime instance in memory, and synthesizes speech directly to in-memory WAV bytes.
+"""
 
 from __future__ import annotations
 
@@ -28,9 +32,11 @@ _kokoro_instance: Optional["Kokoro"] = None
 
 
 def _download_if_missing(target: Path, url: str) -> None:
+    """Download ``url`` to ``target`` atomically if ``target`` is absent or empty."""
     if target.exists() and target.stat().st_size > 0:
         return
     target.parent.mkdir(parents=True, exist_ok=True)
+    # Write to a .tmp file first so an interrupted download never corrupts the cache.
     tmp_path = target.with_suffix(target.suffix + ".tmp")
     with urllib.request.urlopen(url, timeout=300) as resp, open(tmp_path, "wb") as out:
         shutil.copyfileobj(resp, out)
@@ -44,6 +50,7 @@ def ensure_kokoro_checkpoints() -> None:
 
 
 def _get_kokoro() -> "Kokoro":
+    """Return the singleton Kokoro ONNX runtime, downloading checkpoints if needed."""
     global _kokoro_instance
     if _KokoroRuntime is None:
         raise RuntimeError("kokoro-onnx is not installed. Run: pip install kokoro-onnx soundfile")
@@ -59,11 +66,19 @@ def synthesize_wav_bytes(
     speed: float = 1.0,
     lang: str = "en-us",
 ) -> bytes:
-    """Synthesize speech with Kokoro ONNX and return WAV bytes."""
+    """Synthesize speech with Kokoro ONNX and return WAV bytes.
+
+    Args:
+        text: Non-empty input text to synthesize.
+        voice: Kokoro voice identifier (e.g. ``"af_heart"``).
+        speed: Playback speed multiplier (1.0 = normal).
+        lang: Phonemizer language code (default ``"en-us"``).
+    """
     clean_text = (text or "").strip()
     if not clean_text:
         raise ValueError("Text must not be empty.")
     kokoro = _get_kokoro()
+    # samples is a 1D float32 numpy array at Kokoro's native sample_rate (24 kHz).
     samples, sample_rate = kokoro.create(clean_text, voice=voice, speed=speed, lang=lang)
     buf = io.BytesIO()
     sf.write(buf, samples, sample_rate, format="WAV")

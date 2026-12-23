@@ -1,4 +1,9 @@
-"""Swappable pretrained speech encoder + mean-pooled multi-label classifier."""
+"""Swappable pretrained speech encoder + mean-pooled multi-label classifier.
+
+Wraps any Hugging Face ``AutoModel`` speech backbone (Wav2Vec2, WavLM, HuBERT),
+applies masked temporal mean pooling over ``last_hidden_state``, and projects to
+multi-label stutter logits (trained with BCEWithLogitsLoss).
+"""
 
 from __future__ import annotations
 
@@ -34,9 +39,11 @@ class StutterClassifier(nn.Module):
         if pretrained:
             self.encoder = AutoModel.from_pretrained(encoder_name)
         else:
+            # Build architecture from config without downloading weights (e.g. before load_state_dict).
             cfg = AutoConfig.from_pretrained(encoder_name)
             self.encoder = AutoModel.from_config(cfg)
 
+        # Optionally freeze the CNN feature extractor to stabilize fine-tuning and cut memory.
         if freeze_feature_extractor and hasattr(self.encoder, "freeze_feature_encoder"):
             self.encoder.freeze_feature_encoder()
         elif freeze_feature_extractor and hasattr(self.encoder, "feature_extractor"):
@@ -58,18 +65,24 @@ class StutterClassifier(nn.Module):
         input_values: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Return raw logits of shape (batch_size, num_classes)."""
+        """Forward pass returning raw logits of shape ``(batch_size, num_classes)``.
+
+        Args:
+            input_values: 16 kHz mono waveform tensor of shape ``(batch_size, num_samples)``.
+            attention_mask: Optional sample-level mask of shape ``(batch_size, num_samples)``.
+        """
         outputs = self.encoder(input_values=input_values, attention_mask=attention_mask)
         hidden = outputs.last_hidden_state  # (B, T, D)
 
         if attention_mask is not None and hasattr(self.encoder, "_get_feature_vector_attention_mask"):
+            # Downsample sample-level mask to match CNN encoder frame length T.
             feat_mask = self.encoder._get_feature_vector_attention_mask(
                 hidden.shape[1], attention_mask
             )
-            mask = feat_mask.unsqueeze(-1).to(hidden.dtype)
+            mask = feat_mask.unsqueeze(-1).to(hidden.dtype)  # (B, T, 1)
             pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-6)
         else:
-            pooled = hidden.mean(dim=1)
+            pooled = hidden.mean(dim=1)  # (B, D)
 
         return self.classifier(pooled)
 
@@ -110,12 +123,14 @@ def load_checkpoint(
     pretrained_encoder: bool = False,
 ) -> tuple[StutterClassifier, dict[str, Any]]:
     """Load StutterClassifier from a saved checkpoint (auto-downloading best.pt if missing)."""
+    # Auto-download default best.pt release weights if absent on disk.
     ckpt_path = Path(path)
     if not ckpt_path.exists() and ckpt_path.name == "best.pt":
         ckpt_path.parent.mkdir(parents=True, exist_ok=True)
         print(f"Checkpoint not found locally; downloading {DEFAULT_BEST_RELEASE_URL} -> {ckpt_path} ...")
         urllib.request.urlretrieve(DEFAULT_BEST_RELEASE_URL, ckpt_path)
 
+    # weights_only=False is required because the checkpoint stores metadata dicts alongside tensors.
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
     model = StutterClassifier(
         encoder_name=ckpt["encoder_name"],

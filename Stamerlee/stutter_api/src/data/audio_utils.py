@@ -1,4 +1,4 @@
-"""Audio decoding (via ffmpeg), resampling, padding/cropping, and Silero VAD."""
+"""Audio decoding (via ffmpeg/soundfile), resampling, padding/cropping, and Silero VAD."""
 
 from __future__ import annotations
 
@@ -29,7 +29,8 @@ def load_audio_ffmpeg(
     if not path.exists():
         raise FileNotFoundError(f"Audio file not found: {path}")
 
-    # Fast path for 16 kHz WAV files
+    # Fast path for WAV files whose sample rate already matches target_sr.
+    # always_2d=True guarantees (num_samples, num_channels) so mean(axis=1) yields mono.
     if path.suffix.lower() == ".wav":
         try:
             data, sr = sf.read(str(path), dtype="float32", always_2d=True)
@@ -44,6 +45,7 @@ def load_audio_ffmpeg(
             "Install it via `brew install ffmpeg` (macOS) or `apt-get install ffmpeg` (Linux)."
         )
 
+    # Stream raw 32-bit float little-endian mono PCM to stdout to avoid temp WAV files.
     cmd = [
         "ffmpeg",
         "-nostdin",
@@ -73,14 +75,19 @@ def load_audio_ffmpeg(
 
 
 def pad_or_crop(waveform: np.ndarray, target_samples: int) -> np.ndarray:
-    """Pad with zeros or center-crop a 1D waveform to exactly `target_samples`."""
+    """Pad with trailing zeros or center-crop a 1D waveform to exactly ``target_samples``.
+
+    Args:
+        waveform: 1D float32 audio array of shape ``(num_samples,)``.
+        target_samples: Desired output length in samples.
+    """
     length = waveform.shape[0]
     if length == target_samples:
         return waveform
     if length < target_samples:
         pad_width = target_samples - length
         return np.pad(waveform, (0, pad_width), mode="constant", constant_values=0.0)
-    # Center-crop if slightly longer
+    # Center-crop if longer so the middle of the window is preserved.
     start = (length - target_samples) // 2
     return waveform[start : start + target_samples]
 
@@ -90,7 +97,8 @@ def get_speech_segments_vad(
     sample_rate: int = 16000,
     threshold: float = 0.5,
 ) -> list[tuple[float, float]]:
-    """Run Silero VAD on a 16 kHz mono waveform and return [(start_sec, end_sec), ...]."""
+    """Run Silero VAD on a 16 kHz mono waveform and return ``[(start_sec, end_sec), ...]``."""
+    # Lazy-import torch and silero_vad so callers that only decode audio avoid startup cost.
     import torch
     from silero_vad import get_speech_timestamps, load_silero_vad
 
@@ -119,6 +127,7 @@ def clip_audio_segment_ffmpeg(
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
+    # Enforce a 0.1s floor so zero-length or inverted bounds do not fail ffmpeg.
     duration = max(0.1, end_sec - start_sec)
 
     cmd = [

@@ -1,4 +1,13 @@
-"""Character-level forced alignment for Prolonged Speech using torchaudio WAV2VEC2_ASR_BASE_960H."""
+"""Character-level forced alignment for Prolonged Speech using torchaudio WAV2VEC2_ASR_BASE_960H.
+
+Evaluates whether a speaker eases smoothly into the opening sound of each target
+word by:
+1. Checking audio energy (RMS) to reject silent recordings early.
+2. Running greedy CTC decoding and comparing collapsed character sequences to
+   confirm the speaker actually uttered the expected ``target_text``.
+3. Running ``torchaudio.functional.forced_align`` to obtain frame-accurate token
+   spans and measuring word-onset duration across the initial 1-2 phonemes.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +25,7 @@ from src.data.audio_utils import load_audio_ffmpeg
 
 @lru_cache(maxsize=1)
 def load_aligner_resources():
+    """Load and cache the pretrained Wav2Vec2 ASR bundle, label vocab, and device."""
     bundle = torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = bundle.get_model().to(device)
@@ -26,6 +36,7 @@ def load_aligner_resources():
 
 
 def _normalize_words(text: str) -> list[str]:
+    """Strip non-alphabetic characters and split uppercase target text into words."""
     cleaned = re.sub(r"[^A-Z\s]", " ", text.upper())
     return [w for w in cleaned.split() if w]
 
@@ -40,10 +51,17 @@ def _collapse_repeats(text: str) -> str:
 
 
 def _greedy_ctc_decode(log_probs: torch.Tensor, labels: tuple[str, ...]) -> str:
+    """Collapse consecutive duplicate CTC tokens and blanks (id=0) into readable text.
+
+    Args:
+        log_probs: Tensor of shape ``(1, num_frames, vocab_size)``.
+        labels: Tuple mapping token IDs to characters (``'|'`` denotes word boundary).
+    """
     pred_ids = torch.argmax(log_probs[0], dim=-1).tolist()
     chars: list[str] = []
     prev_id = -1
     for idx in pred_ids:
+        # Skip repeated frames of the same token and CTC blank token (index 0).
         if idx != prev_id and idx != 0 and 0 <= idx < len(labels):
             ch = labels[idx]
             chars.append(" " if ch == "|" else ch)
@@ -52,7 +70,12 @@ def _greedy_ctc_decode(log_probs: torch.Tensor, labels: tuple[str, ...]) -> str:
 
 
 def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str, Any]:
-    """Run CTC forced alignment on audio against target_text and measure vowel prolongation."""
+    """Run CTC forced alignment on audio against target_text and measure vowel prolongation.
+
+    Returns a dictionary containing per-word durations, ``max_vowel_ms``,
+    ``avg_vowel_ms``, a boolean ``is_prolonged`` flag (threshold >= 240 ms), a
+    4.0-9.8 fluency/prolongation score, and user-facing coaching feedback.
+    """
     words = _normalize_words(target_text)
     if not words:
         raise ValueError("target_text must contain at least one alphabetical word.")
@@ -62,6 +85,7 @@ def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str
     if samples.size == 0:
         raise ValueError("Audio file contains no samples.")
 
+    # Reject near-silent recordings before running Wav2Vec2 inference.
     rms = float((samples ** 2).mean() ** 0.5)
     if rms < 0.002:
         return {
@@ -76,11 +100,14 @@ def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str
             "words": [],
         }
 
+    # waveform shape: (1, num_samples); log_probs shape: (1, num_frames, vocab_size)
     waveform = torch.from_numpy(samples).unsqueeze(0).to(device)
     with torch.inference_mode():
         emission, _ = model(waveform)
         log_probs = torch.log_softmax(emission, dim=-1)
 
+    # Verify the spoken audio roughly matches target_text before forced alignment;
+    # repeat-collapsing ensures stretched speech ("DAAAIRY") still matches "DAIRY".
     decoded_text = _greedy_ctc_decode(log_probs.cpu(), labels)
     target_joined = " ".join(words)
     collapsed_target = _collapse_repeats(target_joined.replace(" ", ""))
@@ -105,6 +132,7 @@ def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str
     target_indices = [dictionary[c] for c in transcript if c in dictionary]
     if not target_indices:
         raise ValueError("No alignable characters found in target_text.")
+    # CTC forced_align requires at least one emission frame per target character.
     if log_probs.size(1) < len(target_indices):
         raise ValueError("Recording was too short to align — please speak a little longer.")
 
@@ -148,6 +176,7 @@ def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str
         onset_ms = max(0.0, (onset_end_frame - spans[0].start) * ms_per_frame)
         all_onset_ms.append(onset_ms)
 
+        # 240 ms onset threshold distinguishes intentional gentle prolongation from normal speech.
         word_prolonged = onset_ms >= 240.0
         word_results.append(
             {
@@ -162,6 +191,7 @@ def align_prolonged_speech(audio_path: str | Path, target_text: str) -> dict[str
     avg_onset_ms = sum(all_onset_ms) / len(all_onset_ms) if all_onset_ms else 0.0
     is_prolonged = max_onset_ms >= 240.0
 
+    # Map max_onset_ms onto [5.0, 9.8] (saturating at 420 ms) with a floor of 4.0.
     onset_ratio = min(max_onset_ms / 420.0, 1.0)
     score = round(min(9.8, max(4.0, 5.0 + 4.8 * onset_ratio)), 1)
 

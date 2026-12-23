@@ -1,4 +1,13 @@
-"""CLI for end-to-end stutter detection, ASR word alignment, JSON output, and plotting."""
+"""CLI and library entry point for end-to-end stutter detection, ASR alignment, and reporting.
+
+Pipeline stages:
+1. Decode input audio to 16 kHz mono float32 via ffmpeg/soundfile.
+2. Optionally filter silence using Silero VAD (falling back to full audio if empty/unavailable).
+3. Slice audio into overlapping sliding windows and run multi-label StutterClassifier inference.
+4. Aggregate window probabilities onto a uniform frame-level timeline and extract events.
+5. Transcribe speech with word-level timestamps using the configured ASR backend.
+6. Align acoustic events to words, fuse transcript repetitions, and build the final payload.
+"""
 
 from __future__ import annotations
 
@@ -42,6 +51,7 @@ class PipelineResources:
 
 
 def _resolve_device(device_str: str = "auto") -> torch.device:
+    """Resolve 'auto' to the best available accelerator (CUDA -> MPS -> CPU)."""
     if device_str == "auto":
         return torch.device(
             "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
@@ -56,12 +66,17 @@ def load_pipeline_resources(
     thresholds_path: str | None = None,
     device_str: str = "auto",
 ) -> PipelineResources:
-    """Load and cache classifier weights, thresholds, and ASR backend in memory."""
+    """Load and cache classifier weights, per-class thresholds, and ASR backend in memory.
+
+    Cached with ``lru_cache(maxsize=2)`` so repeated API requests reuse the loaded
+    models without re-reading checkpoints from disk.
+    """
     cfg = load_config(config_path)
     device = _resolve_device(device_str)
     model, ckpt = load_checkpoint(model_path, device=device)
     classes = ckpt.get("classes", cfg.get("classes", STUTTER_CLASSES))
 
+    # Initialize per-class decision thresholds from config default, then override from JSON if present.
     thresholds: dict[str, float] = {
         c: float(cfg["evaluation"].get("default_threshold", 0.5)) for c in classes
     }
@@ -88,7 +103,19 @@ def run_detection_pipeline(
     device_str: str = "auto",
     resources: PipelineResources | None = None,
 ) -> tuple[dict[str, Any], np.ndarray, int]:
-    """Run the full stutter detection + ASR + alignment pipeline on an audio file."""
+    """Run the full stutter detection + ASR + alignment pipeline on an audio file.
+
+    Args:
+        audio_path: Path to the input audio file.
+        model_path: Path to the trained ``StutterClassifier`` checkpoint.
+        cfg: Parsed ``config.yaml`` dictionary.
+        thresholds_path: Optional override path for per-class probability thresholds JSON.
+        device_str: Compute device specifier (``"auto"``, ``"cuda"``, ``"mps"``, or ``"cpu"``).
+        resources: Optional pre-loaded ``PipelineResources`` to avoid reloading models.
+
+    Returns:
+        Tuple of ``(result_payload, waveform_1d, sample_rate)``.
+    """
     data_cfg = cfg["data"]
     inf_cfg = cfg["inference"]
     sample_rate = int(data_cfg.get("sample_rate", 16000))
@@ -110,11 +137,11 @@ def run_detection_pipeline(
                 thresholds.update(json.load(f))
         asr = None
 
-    # 1. Load audio via ffmpeg -> 16 kHz mono
+    # 1. Load audio via ffmpeg -> 16 kHz mono float32 waveform of shape (num_samples,)
     waveform = load_audio_ffmpeg(audio_path, target_sr=sample_rate)
     duration_sec = len(waveform) / sample_rate
 
-    # Optional Silero VAD (fall back to full audio if VAD finds no segments)
+    # Optional Silero VAD (fall back to full audio if VAD finds no segments or errors)
     vad_segments = None
     if inf_cfg.get("use_vad", True):
         try:
@@ -130,7 +157,7 @@ def run_detection_pipeline(
         except Exception as exc:
             print(f"[WARN] Silero VAD skipped ({exc}); processing full audio.")
 
-    # 2. Sliding windows + classifier inference
+    # 2. Sliding windows + batched classifier inference
     windows = generate_sliding_windows(
         waveform,
         sample_rate=sample_rate,
@@ -144,6 +171,7 @@ def run_detection_pipeline(
     with torch.no_grad():
         for i in range(0, len(windows), batch_size):
             batch_wins = windows[i : i + batch_size]
+            # batch_tensor shape: (B, window_samples); probs shape: (B, num_classes)
             batch_tensor = torch.stack([torch.from_numpy(w[2]).float() for w in batch_wins]).to(device)
             probs = torch.sigmoid(model(batch_tensor)).cpu().numpy()
             for (w_start, w_end, _), p in zip(batch_wins, probs):
@@ -189,6 +217,7 @@ def run_detection_pipeline(
 
 
 def main() -> None:
+    """Parse CLI arguments, execute the detection pipeline, and print/save outputs."""
     parser = argparse.ArgumentParser(description="Detect stuttering in an audio file.")
     parser.add_argument("--audio", required=True, help="Path to input audio (.ogg, .opus, .wav, .mp3, .m4a)")
     parser.add_argument("--model", default="checkpoints/best.pt", help="Path to trained checkpoint")

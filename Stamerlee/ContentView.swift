@@ -1,24 +1,29 @@
 import SwiftUI
 
+/// Identifies which screen owns a reported profile avatar frame for hero transitions.
 enum ProfileAvatarSlot {
     case home
     case profile
 }
 
+/// Environment key used by `HomeDashboardView` and `ProfileView` to report their avatar's global `CGRect`.
 private struct ProfileAvatarFrameReporterKey: EnvironmentKey {
     static let defaultValue: ((ProfileAvatarSlot, CGRect) -> Void)? = nil
 }
 
+/// Environment key carrying a shared `Namespace.ID` for matched-geometry header transitions.
 private struct HeaderNamespaceKey: EnvironmentKey {
     static let defaultValue: Namespace.ID? = nil
 }
 
 extension EnvironmentValues {
+    /// Callback invoked when the Home or Profile avatar updates its global layout frame.
     var profileAvatarFrameReporter: ((ProfileAvatarSlot, CGRect) -> Void)? {
         get { self[ProfileAvatarFrameReporterKey.self] }
         set { self[ProfileAvatarFrameReporterKey.self] = newValue }
     }
 
+    /// Shared `Namespace.ID` for coordinating matched-geometry effects across root views.
     public var headerNamespace: Namespace.ID? {
         get { self[HeaderNamespaceKey.self] }
         set { self[HeaderNamespaceKey.self] = newValue }
@@ -27,12 +32,18 @@ extension EnvironmentValues {
  
 // MARK: - Root Content View
 /// Master container managing transitions across all onboarding, exploration, and practice screens.
+/// Keeps `HomeDashboardView` mounted beneath `ProfileView` and overlays a floating `ProfileAvatar`
+/// during home ↔ profile transitions to create a seamless hero-avatar animation.
 public struct ContentView: View {
     @Namespace private var headerNamespace
     @State private var appState = AppState()
+    /// Global frame of the avatar in `HomeDashboardView`, updated via `profileAvatarFrameReporter`.
     @State private var homeAvatarFrame: CGRect = .zero
+    /// Global frame of the avatar in `ProfileView`, updated via `profileAvatarFrameReporter`.
     @State private var profileAvatarFrame: CGRect = .zero
+    /// Current animated frame of the floating hero avatar overlay.
     @State private var avatarHeroFrame: CGRect = .zero
+    /// Controls visibility of the floating hero avatar overlay while the spring flight is active.
     @State private var avatarHeroVisible = false
     
     public init() {}
@@ -166,6 +177,7 @@ public struct ContentView: View {
             .zIndex(2)
             .animation(.easeInOut(duration: 0.28), value: appState.currentScreen)
 
+            // Non-interactive floating avatar overlay that flies between home and profile slots.
             if avatarHeroVisible, avatarHeroFrame != .zero {
                 GeometryReader { proxy in
                     ProfileAvatar(
@@ -177,6 +189,7 @@ public struct ContentView: View {
                         width: avatarHeroFrame.width,
                         height: avatarHeroFrame.height
                     )
+                    // Convert global coordinates into this GeometryReader's local coordinate space.
                     .position(
                         x: avatarHeroFrame.midX - proxy.frame(in: .global).minX,
                         y: avatarHeroFrame.midY - proxy.frame(in: .global).minY
@@ -202,6 +215,7 @@ public struct ContentView: View {
             let isProfileAvatarTransition = (oldScreen == .homeDashboard && newScreen == .profile) ||
                 (oldScreen == .profile && newScreen == .homeDashboard)
 
+            // Cancel any active hero overlay when navigating to or from any other screen.
             guard isProfileAvatarTransition else {
                 avatarHeroVisible = false
                 appState.isHeroAvatarTransitionActive = false
@@ -212,6 +226,7 @@ public struct ContentView: View {
             let sourceFrame = sourceSlot == .home ? homeAvatarFrame : profileAvatarFrame
             let destinationSlot: ProfileAvatarSlot = newScreen == .profile ? .profile : .home
 
+            // Skip the hero flight if the source avatar hasn't reported a valid layout frame yet.
             guard sourceFrame != .zero else {
                 avatarHeroVisible = false
                 appState.isHeroAvatarTransitionActive = false
@@ -227,10 +242,12 @@ public struct ContentView: View {
 
     // MARK: - Hero Avatar Transition
     /// Animates the shared profile avatar smoothly between the Home Dashboard and Profile header slots.
+    /// Polls on the next frame (~16ms) if the destination view hasn't reported its target frame yet.
     private func animateAvatarHero(to destinationSlot: ProfileAvatarSlot) {
         let targetFrame = destinationSlot == .home ? homeAvatarFrame : profileAvatarFrame
 
         if targetFrame == .zero {
+            // Wait one display frame for the newly mounted destination view to report its avatar frame.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) {
                 animateAvatarHero(to: destinationSlot)
             }
@@ -249,6 +266,7 @@ public struct ContentView: View {
     }
     
     // MARK: - Directional Slide Transition
+    /// Builds an asymmetric horizontal slide+fade transition aligned with forward (`.trailing`) or back (`.leading`) navigation.
     private func slideTransition(for edge: Edge) -> AnyTransition {
         let oppositeEdge: Edge = (edge == .trailing ? .leading : .trailing)
         return .asymmetric(

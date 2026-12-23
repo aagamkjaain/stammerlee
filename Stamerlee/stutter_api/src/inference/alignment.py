@@ -1,4 +1,14 @@
-"""Word-level alignment, transcript repetition detection, and nearest-neighbor fallback."""
+"""Word-level alignment, transcript repetition detection, and nearest-neighbor fallback.
+
+Bridges the acoustic stutter classifier's time-interval events with word-timestamped
+ASR transcripts by:
+1. Matching acoustic events to overlapping ASR words via IoU and min-duration overlap.
+2. Filtering out false positives that fall purely in leading/trailing silence.
+3. Attaching nearest-neighbor word context for silent events (e.g., Blocks) with no
+   overlapping ASR words.
+4. Detecting consecutive word repetitions and hyphenated sub-word restarts in the
+   transcript and fusing them with overlapping acoustic predictions.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +20,7 @@ _PUNCT_RE = re.compile(r"[^\w'-]+")
 
 
 def _normalize_token(word: str) -> str:
+    """Lowercase and strip punctuation/edge hyphens so 'the,' and 'the' compare equal."""
     return _PUNCT_RE.sub("", word.lower()).strip("-' ")
 
 
@@ -19,7 +30,11 @@ def compute_interval_overlap_score(
     b_start: float,
     b_end: float,
 ) -> tuple[float, float]:
-    """Return (iou, overlap_over_min_duration) between two [start, end] intervals."""
+    """Return ``(iou, overlap_over_min_duration)`` between two ``[start, end]`` intervals.
+
+    Using ``overlap_over_min_duration`` alongside IoU handles short words embedded inside
+    multi-second acoustic stutter windows, where IoU alone would be artificially small.
+    """
     inter = max(0.0, min(a_end, b_end) - max(a_start, b_start))
     if inter <= 0.0:
         return 0.0, 0.0
@@ -55,7 +70,13 @@ def detect_transcript_repetitions(
     transcript: list[dict[str, Any]],
     confidence: float = 0.75,
 ) -> list[dict[str, Any]]:
-    """Detect consecutive repeated words or hyphenated sub-word fragments in the transcript."""
+    """Detect consecutive repeated words or hyphenated sub-word fragments in the transcript.
+
+    Scans adjacent ASR word tokens for two patterns:
+    - Exact normalized word runs (2+ tokens) -> ``WordRep`` event.
+    - Hyphen-terminated prefix followed by a word starting with that prefix
+      (e.g. ``"st-"`` + ``"stutter"``) -> ``SoundRep`` event.
+    """
     if len(transcript) < 2:
         return []
 
@@ -167,7 +188,7 @@ def align_events_to_words(
             transcript, confidence=repetition_confidence
         )
         for rep in rep_events:
-            # Fuse with an existing acoustic WordRep/SoundRep event if it overlaps
+            # Fuse with an existing acoustic WordRep/SoundRep event if overlap >= 20% of min duration.
             fused = False
             for existing in aligned:
                 if existing["type"] == rep["type"]:
@@ -182,6 +203,7 @@ def align_events_to_words(
                             max(existing["confidence"], rep["confidence"]), 3
                         )
                         existing["source"] = "acoustic_model+transcript"
+                        # Prefer the transcript words if the acoustic event had none.
                         if not existing["words"]:
                             existing["words"] = rep["words"]
                             existing.pop("nearest_words", None)

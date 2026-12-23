@@ -2,11 +2,15 @@ import SwiftUI
 
 // MARK: - Fluency Lap Intro & Countdown Experience
 
+/// Steps in the Fluency Lap pre-practice flow: either an immediate 3-2-1 countdown
+/// (for returning users) or an encouragement/prep card (for first-time users).
 public enum FluencyLapFlowStep: Int, CaseIterable {
     case countdown = 0
     case encouragement = 1
 }
 
+/// Animated night-sky intro and countdown screen that precedes `FluencyLapPracticeView`.
+/// Prefetches the initial word pool on appear and transitions into the 60-second challenge.
 public struct FluencyLapIntroView: View {
     @Bindable public var state: AppState
 
@@ -68,6 +72,7 @@ public struct FluencyLapIntroView: View {
             withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
                 floatAnim = true
             }
+            // Prefetch Fluency Lap words so the 60s session can start immediately.
             state.prefetchFluencyLapWords()
             if step == .countdown {
                 startCountdown()
@@ -90,6 +95,7 @@ public struct FluencyLapIntroView: View {
         }
     }
 
+    /// Displays the animated 3-2-1 countdown before the 60-second challenge begins.
     private var countdownContent: some View {
         VStack(spacing: 12) {
             Text("Starting in")
@@ -232,6 +238,7 @@ public struct FluencyLapIntroView: View {
     }
 
     // MARK: - Navigation & Countdown Flow
+    /// Runs a 3-to-1 countdown (820ms spring-in + 180ms fade-out per beat) and navigates to practice.
     private func startCountdown() {
         countdownTask?.cancel()
         countdownTask = Task { @MainActor in
@@ -256,6 +263,7 @@ public struct FluencyLapIntroView: View {
         }
     }
 
+    /// Marks the intro as completed and navigates forward to `FluencyLapPracticeView`.
     private func redirectToFluencyLap() {
         state.hasCompletedFluencyLapIntro = true
         state.navigate(to: .fluencyLapPractice, forward: true)

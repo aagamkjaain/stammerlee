@@ -5,11 +5,16 @@ import SwiftUI
 //           OnboardingNameView, ExploreActivitiesView
 
 // MARK: - Login Screen
+/// Bottom-sheet sign-in screen offering Apple and Google authentication plus legal links.
+/// Can be presented either as a frosted overlay over `OnboardingStepTwoView` (`blurBackground: true`)
+/// or as a standalone full-screen view.
 public struct LoginView: View {
     @Bindable public var state: AppState
+    /// When `true`, renders an `.ultraThinMaterial` backdrop so the underlying onboarding screen peeks through.
     public var blurBackground: Bool = true
 
     @State private var activeSheet: ActiveSheet? = nil
+    /// Drives the spring slide-up entrance of the rounded bottom card.
     @State private var sheetAppeared: Bool = false
 
     private enum ActiveSheet: Identifiable {
@@ -106,6 +111,7 @@ public struct LoginView: View {
         }
     }
 
+    /// Persists the chosen auth provider, dismisses the sign-in overlay, and advances to name entry.
     private func handleAuth(provider: String) {
         state.signIn(method: provider)
         state.isSigningIn = false
@@ -113,6 +119,7 @@ public struct LoginView: View {
         state.navigate(to: .nameInput, forward: true)
     }
 
+    /// Presents the Terms of Service or Privacy Policy inside a medium-detent navigation sheet.
     @ViewBuilder
     private func sheetView(for sheet: ActiveSheet) -> some View {
         NavigationStack {
@@ -144,6 +151,7 @@ public struct LoginView: View {
 }
 
 // MARK: - 3. Onboarding Info 1
+/// First informational onboarding screen introducing the self-paced speech coaching philosophy.
 public struct OnboardingStepOneView: View {
     @Bindable public var state: AppState
 
@@ -215,6 +223,7 @@ public struct OnboardingStepOneView: View {
 }
 
 // MARK: - 4. Onboarding Info 2
+/// Second informational onboarding screen; tapping "Next" reveals `LoginView` as a glass overlay.
 public struct OnboardingStepTwoView: View {
     @Bindable public var state: AppState
 
@@ -294,6 +303,8 @@ public struct OnboardingStepTwoView: View {
 }
 
 // MARK: - 4b. Sign-in name capture (asked after the sign-in sheet)
+/// Captures the user's preferred name after sign-in and displays a brief animated
+/// "Welcome {name}" interstitial before transitioning to `ExploreActivitiesView`.
 public struct OnboardingNameView: View {
     @Bindable public var state: AppState
 
@@ -301,6 +312,7 @@ public struct OnboardingNameView: View {
     @State private var showWelcome: Bool = false
     @State private var welcomeRevealed: Bool = false
     @State private var welcomeText: String = ""
+    /// Prevents duplicate submissions from pressing Return and tapping Continue simultaneously.
     @State private var hasCommitted: Bool = false
     @FocusState private var nameFieldFocused: Bool
 
@@ -433,9 +445,12 @@ public struct OnboardingNameView: View {
 }
 
 // MARK: - Explore Activities View
+/// Final onboarding overview showcasing the four core speech exercises with staggered card animations
+/// before entering the main `HomeDashboardView`.
 public struct ExploreActivitiesView: View {
     @Bindable public var state: AppState
 
+    /// Triggers the staggered spring entrance of the activity cards on appearance.
     @State private var cardsVisible = false
 
     public init(state: AppState) {

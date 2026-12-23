@@ -1,4 +1,9 @@
-"""Sliding-window generation and window-to-frame timeline merging."""
+"""Sliding-window generation, frame-level probability pooling, and event extraction.
+
+Converts a 1D audio waveform into overlapping classification windows, aggregates
+per-window multi-label probabilities onto a uniform frame timeline, and applies
+thresholding, median smoothing, gap merging, and cross-class NMS deduplication.
+"""
 
 from __future__ import annotations
 
@@ -50,6 +55,8 @@ def generate_sliding_windows(
         chunk = waveform[start_sample : min(end_sample, total_samples)]
         if len(chunk) < win_samples:
             if len(chunk) > 0:
+                # Wrap-pad short tail chunks instead of zero-padding so Wav2Vec2
+                # feature norms do not drop abruptly at the end of the recording.
                 chunk = np.pad(chunk, (0, win_samples - len(chunk)), mode="wrap")
             else:
                 chunk = pad_or_crop(chunk, win_samples)
@@ -100,7 +107,7 @@ def windows_to_frame_timeline(
                 frame_probs[s_idx:e_idx] = np.maximum(frame_probs[s_idx:e_idx], pred.probs)
         return frame_times, frame_probs
 
-    # Default: mean pooling across overlapping windows
+    # Default: mean pooling across overlapping windows (guards against 0-count frames).
     prob_sum = np.zeros((num_frames, num_classes), dtype=np.float32)
     counts = np.zeros((num_frames, 1), dtype=np.float32)
     for pred in predictions:
@@ -147,6 +154,7 @@ def extract_events_from_timeline(
         active = (probs >= thr).astype(np.int32)
 
         if median_filter_frames > 1 and num_frames >= median_filter_frames:
+            # Smooth isolated single-frame spikes/dropouts while preserving event edges.
             active = median_filter(active, size=median_filter_frames, mode="nearest")
 
         # Extract contiguous positive runs
@@ -163,7 +171,7 @@ def extract_events_from_timeline(
         if in_span:
             raw_spans.append((span_start, num_frames))
 
-        # Merge spans separated by <= merge_gap_sec
+        # Merge same-class spans separated by <= merge_gap_sec
         max_gap_frames = int(round(merge_gap_sec / frame_resolution_sec))
         merged_spans: list[tuple[int, int]] = []
         for s, e in raw_spans:
@@ -173,7 +181,7 @@ def extract_events_from_timeline(
             else:
                 merged_spans.append((s, e))
 
-        # Filter by min_event_duration_sec and compute confidence
+        # Filter out brief blips shorter than min_event_duration_sec and compute mean confidence
         for s, e in merged_spans:
             start_sec = round(s * frame_resolution_sec, 2)
             end_sec = round(min(duration_sec, e * frame_resolution_sec), 2)
@@ -189,6 +197,7 @@ def extract_events_from_timeline(
                 }
             )
 
+    # Cross-class NMS: keep the highest-confidence label when events overlap >= 50% of min duration.
     events.sort(key=lambda ev: (-ev["confidence"], ev["start_sec"]))
     deduped: list[dict] = []
     for ev in events:

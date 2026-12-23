@@ -9,6 +9,7 @@ private let defaultBeatBuddyWords = [
     "Connection", "Confidence", "Smooth", "Presence", "Story", "Clarity"
 ]
 
+/// Sound-focused word banks available for Beat Buddy practice sessions.
 public enum BeatBuddySoundCategory: String, CaseIterable, Identifiable {
     case randomized = "Randomized"
     case kSound = "K Sound"
@@ -41,6 +42,7 @@ public enum BeatBuddySoundCategory: String, CaseIterable, Identifiable {
 }
 
 // MARK: - Interactive Arc BPM Dial
+/// Circular 270-degree drag dial (spanning 135° to 405°) for selecting metronome tempo between 60 and 180 BPM.
 public struct ArcBPMDialView: View {
     @Binding public var bpm: Int
     public let minBPM: Int = 60
@@ -149,6 +151,7 @@ public struct ArcBPMDialView: View {
         )
     }
 
+    /// Converts a drag point relative to `center` into a clamped BPM value across the 270° active arc.
     private func updateAngle(location: CGPoint, center: CGPoint) {
         let dx = location.x - center.x
         let dy = location.y - center.y
@@ -188,6 +191,8 @@ public struct ArcBPMDialView: View {
 
 
 // MARK: - 3. Select BPM Screen
+/// Beat Buddy configuration screen where the user chooses a BPM tempo and either Sound or Vibration cues
+/// before launching `BeatBuddyPracticeView`.
 public struct BeatBuddyBPMView: View {
     @Bindable public var state: AppState
     public var onBack: (() -> Void)? = nil
@@ -304,6 +309,7 @@ public struct BeatBuddyBPMView: View {
         }
     }
 
+    /// Builds the practice word list (prioritizing stuttered/similar sounds when available) and navigates to practice.
     private func startSession() {
         let wordsList = state.buildBeatBuddyWords()
         state.beatBuddySoundCategory = state.detectedStutterWords.isEmpty
@@ -351,6 +357,8 @@ public struct BeatBuddyBPMView: View {
 
 // MARK: - 4. Practice Session Screen
 // Matches the Prolonged Speech Practice UI design with Syllable-by-Syllable Metronome Beat & pop.mp3 audio
+/// Interactive Beat Buddy practice view that splits each prompt into syllables (or words for sentences),
+/// drives a drift-free metronome (`pop.mp3` audio or haptic pulse) across syllables, and supports swipe navigation.
 public struct BeatBuddyPracticeView: View {
     @Bindable public var state: AppState
     public var onBack: (() -> Void)? = nil
@@ -649,6 +657,9 @@ public struct BeatBuddyPracticeView: View {
         }
     }
 
+    /// Starts a drift-free `ContinuousClock` metronome loop at `state.beatBuddyBPM` (clamped 40–200 BPM).
+    /// On each beat, fires audio/haptic cues, pulses `isBeating`, cycles `activeSyllableIndex`,
+    /// and sleeps until the exact next deadline (`nextBeat`) to avoid `Task.sleep` jitter accumulation.
     private func startMetronome() {
         metronomeTask?.cancel()
         guard isMetronomeActive else { return }
@@ -732,6 +743,9 @@ public struct BeatBuddyPracticeView: View {
 }
 
 // MARK: - Syllable Splitter Helper
+/// Splits words into spoken syllables for Beat Buddy pacing using a curated dictionary first,
+/// hyphenated splitting second, and a vowel-consonant heuristic (`ruleBasedSplit`) as fallback.
+/// Multi-word sentences are split on whitespace so each word receives one beat.
 public enum SyllableHelper {
     public static let dictionary: [String: [String]] = [
         "university": ["uni", "ver", "sity"],
@@ -831,6 +845,8 @@ public enum SyllableHelper {
         return ruleBasedSplit(clean)
     }
 
+    /// Heuristic fallback for words > 4 characters not in `dictionary`: emits a chunk after a vowel
+    /// once at least 2 characters have accumulated, merging any trailing consonants into the final chunk.
     private static func ruleBasedSplit(_ word: String) -> [String] {
         guard word.count > 4 else { return [word] }
         let vowels: Set<Character> = ["a", "e", "i", "o", "u", "y", "A", "E", "I", "O", "U", "Y"]
@@ -860,6 +876,7 @@ public enum SyllableHelper {
 }
 
 // MARK: - Metronome Audio Player for pop.mp3
+/// Thread-safe singleton pool of 3 `AVAudioPlayer` instances for `pop.mp3` so rapid beats can overlap cleanly.
 final class BeatMetronomePlayer: @unchecked Sendable {
     static let shared = BeatMetronomePlayer()
 
@@ -922,6 +939,7 @@ final class BeatMetronomePlayer: @unchecked Sendable {
 }
 
 // MARK: - Beat Buddy Intro View (Interactive Cloud Demo with Metronome Beats)
+/// Four-step onboarding flow for the Beat Buddy metronome experience.
 public enum BeatBuddyFlowStep: Int, CaseIterable {
     case intro = 1
     case encouragement = 2
@@ -929,6 +947,8 @@ public enum BeatBuddyFlowStep: Int, CaseIterable {
     case wellDone = 4
 }
 
+/// Interactive 4-step cloud onboarding demo for Beat Buddy.
+/// Demonstrates syllable-by-syllable pacing at 75 BPM on `"Water"` and `"Coffee"` before redirecting to `BeatBuddyBPMView`.
 public struct BeatBuddyIntroView: View {
     @Bindable public var state: AppState
 
@@ -1351,6 +1371,7 @@ public struct BeatBuddyIntroView: View {
     }
 
     // MARK: - Metronome Logic
+    /// Runs a fixed 75 BPM demo metronome loop (with `pop.mp3` + light haptic) cycling through `currentSyllables`.
     private func startMetronome() {
         stopMetronome()
         activeSyllableIndex = 0
@@ -1557,6 +1578,7 @@ public struct BeatBuddyIntroView: View {
     }
 }
 
+/// Custom centered flow layout that wraps multi-word sentence items onto multiple lines in `BeatBuddyPracticeView`.
 private struct BeatWordFlowLayout: Layout {
     var horizontalSpacing: CGFloat = 12
     var verticalSpacing: CGFloat = 12

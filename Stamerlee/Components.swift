@@ -62,6 +62,7 @@ public extension ButtonStyle where Self == PopSpringButtonStyle {
 
 // MARK: - Primary Action Button
 /// Vibrant purple pill button with glass effect, availability-awareness (#available), and spring pop effect.
+/// Uses native `.glass` styling on iOS 26+ and falls back to an `.ultraThinMaterial` gradient capsule on earlier OS versions.
 public struct PrimaryActionButton: View {
     public let title: String
     public let icon: String?
@@ -169,6 +170,7 @@ public struct PrimaryActionButton: View {
 }
 
 // MARK: - Social Auth Button Style
+/// Supported third-party sign-in providers rendered by `SocialAuthRow`.
 public enum SocialAuthType {
     case apple
     case google
@@ -182,6 +184,7 @@ public enum SocialAuthType {
 }
 
 // MARK: - Social Auth Button
+/// Full-width authentication row with provider icon, label, and trailing chevron.
 public struct SocialAuthRow: View {
     public let type: SocialAuthType
     public let action: () -> Void
@@ -250,6 +253,7 @@ public struct SocialAuthRow: View {
 }
 
 // MARK: - Back Navigation Button
+/// Circular translucent back button with click sound and light haptic feedback.
 public struct BackNavButton: View {
     public let action: () -> Void
     
@@ -278,6 +282,7 @@ public struct BackNavButton: View {
 }
 
 // MARK: - Universal Difficulty Card
+/// Lavender selection card used on difficulty-picker screens, showing a lock or chevron indicator.
 public struct DifficultyCard: View {
     public let title: String
     public let isLocked: Bool
@@ -330,6 +335,7 @@ public struct DifficultyCard: View {
         .buttonStyle(.haptic)
     }
 
+    /// Invisible leading spacer matching the trailing icon width so the centered `title` stays visually balanced.
     @ViewBuilder
     private var badge: some View {
         Color.clear
@@ -338,6 +344,7 @@ public struct DifficultyCard: View {
 }
 
 // MARK: - Universal Microphone Button (Matches Prolonged Speech Reference)
+/// Three-ring purple microphone/stop button with outer ripple, dark halo, and glowing gradient core.
 public struct UniversalMicrophoneButton: View {
     public let isListening: Bool
     public var isBeating: Bool = false
@@ -422,6 +429,7 @@ public struct UniversalMicrophoneButton: View {
 }
 
 // MARK: - Pulsing Microphone Button
+/// Convenience wrapper around `UniversalMicrophoneButton` accepting a `Binding<Bool>` for `isListening`.
 public struct PulsingMicrophoneButton: View {
     @Binding public var isListening: Bool
     public var isBeating: Bool = false
@@ -451,6 +459,7 @@ public struct PulsingMicrophoneButton: View {
 }
 
 // MARK: - Glass Effect Close (X) Button
+/// Translucent circular dismiss button with subtle gradient stroke and click sound feedback.
 public struct GlassCloseButton: View {
     public let action: () -> Void
 
@@ -490,6 +499,8 @@ public struct GlassCloseButton: View {
 
 // MARK: - Exercise Analysis Skeleton View
 /// Standardized result/analysis screen matching the Prolonged Speech design for all exercises.
+/// Supports both numeric 0–10 scores and custom unit displays (e.g. Fluency Lap word counts),
+/// plus an optional selectable grid of detected words to queue for Beat Buddy practice.
 public struct ExerciseAnalysisSkeletonView: View {
     public let scoreText: String
     public let maxScoreText: String
@@ -521,6 +532,7 @@ public struct ExerciseAnalysisSkeletonView: View {
         self.highScoreText = highScoreText
         self.subtitle = subtitle
         self.affirmation = affirmation
+        // Deduplicate words case-insensitively while preserving their first-seen display casing and order.
         var seenWords = Set<String>()
         self.wordsList = wordsList.filter { word in
             let key = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -574,6 +586,7 @@ public struct ExerciseAnalysisSkeletonView: View {
         )
     }
 
+    /// Selects an encouraging headline based on `affirmation` override or numeric `scoreText` tiers (≥8.5, ≥7.5, <7.5).
     private var computedAffirmation: String {
         if let custom = affirmation, !custom.isEmpty {
             return custom
@@ -779,7 +792,7 @@ public struct ExerciseAnalysisSkeletonView: View {
             }
             .padding(.horizontal, 24)
 
-            // 2-Column Word Grid
+            // 2-Column Word Grid (capped at 6 pills inline; overflow opens the full sheet)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(Array(wordsList.prefix(6)), id: \.self) { word in
                     let isSelected = selectedWords.contains(word)
@@ -925,6 +938,7 @@ public struct ExerciseAnalysisSkeletonView: View {
 }
 
 // MARK: - 4-Point Sparkle Star Shape
+/// Vector fallback for sparkle accents using four quadratic Bézier curves meeting at sharp points.
 public struct FourPointSparkleStar: Shape {
     public init() {}
 
@@ -948,6 +962,8 @@ public struct FourPointSparkleStar: Shape {
 }
 
 // MARK: - Reusable Profile Avatar
+/// Circular user avatar rendered on a fixed 84pt design canvas and scaled proportionally to `size`.
+/// Displays uploaded photo `imageData` when present, or a themed silhouette matching `style`.
 public struct ProfileAvatar: View {
     public let style: Int
     public let imageData: Data?
@@ -1033,6 +1049,8 @@ public struct BouncyCardButtonStyle: ButtonStyle {
 
 // MARK: - Matched Geometry View Helper
 extension View {
+    /// Conditionally applies `matchedGeometryEffect` only when a `Namespace.ID` is provided,
+    /// allowing child views to render safely in isolated previews without a parent namespace.
     @ViewBuilder
     public func matchedGeometryEffectIfPresent<ID: Hashable>(
         id: ID,
@@ -1050,6 +1068,7 @@ extension View {
 }
 
 // MARK: - Top & Bottom Background Images Decoration
+/// Non-interactive full-bleed top and bottom decorative artwork shared across dark practice screens.
 public struct BackgroundImagesDecorationView: View {
     public var opacity: Double = 1.0
 
@@ -1172,6 +1191,7 @@ public struct ExerciseWithCountdown<Content: View>: View {
         }
     }
 
+    /// Runs the 3 → 2 → 1 spring-pop sequence; exits early if the view disappears and cancels `countdownTask`.
     private func startCountdown() {
         countdownTask?.cancel()
         countdownTask = Task { @MainActor in

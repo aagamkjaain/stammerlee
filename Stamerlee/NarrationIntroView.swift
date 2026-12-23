@@ -8,13 +8,22 @@ import AVFoundation
 // 3. Live camera mirror preview with prompt: "How do you feel about today?" + purple glass microphone
 // 4. "Well done!" celebration with Confetti explosion and 3.5s gap before real practice starts
 
+/// Discrete steps in the four-screen Mirror Narration onboarding flow.
 public enum NarrationFlowStep: Int, CaseIterable {
+    /// Welcome screen introducing Narration.
     case intro = 1
+    /// Quick explanation of the front-camera mirror and daily prompt format.
     case encouragement = 2
+    /// Live front-camera mirror demo with a sample prompt and mic capture.
     case practice = 3
+    /// Celebration screen with confetti that transitions into real practice.
     case wellDone = 4
 }
 
+/// Four-step animated onboarding experience for Mirror Narration.
+///
+/// Introduces the front-facing camera mirror format, runs a brief mic demo,
+/// and prefetches the real narration prompt before navigating to `NarrationPracticeView`.
 public struct NarrationIntroView: View {
     @Bindable public var state: AppState
 
@@ -115,6 +124,7 @@ public struct NarrationIntroView: View {
             withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
                 floatAnim = true
             }
+            // Pre-generate the on-device narration prompt while the user views the intro.
             state.prefetchNarrationQuestion()
         }
     }
@@ -243,10 +253,12 @@ public struct NarrationIntroView: View {
 
             Spacer()
 
+            // Mic button toggles between starting the hands-free mirror demo and finishing early.
             UniversalMicrophoneButton(isListening: isListening, disabled: false) {
                 if isListening {
                     demoListenTask?.cancel()
                     demoListenTask = nil
+                    // Discard demo audio; onboarding does not run stutter scoring.
                     if let url = audioRecorder.stopRecording() {
                         try? FileManager.default.removeItem(at: url)
                     }
@@ -350,6 +362,7 @@ public struct NarrationIntroView: View {
         }
     }
 
+    /// Marks the Narration intro as seen and navigates to `NarrationPracticeView`.
     private func redirectToRealPractice() {
         state.hasSeenNarrationIntro = true
         state.navigate(to: .narrationPractice)
@@ -500,6 +513,7 @@ public struct NarrationIntroView: View {
     }
 
     // MARK: - Step Helpers
+    /// Advances to the specified onboarding step and fires confetti on `.wellDone`.
     private func goToStep(_ next: NarrationFlowStep) {
         withAnimation(.spring(response: 0.72, dampingFraction: 0.8)) {
             step = next
@@ -509,6 +523,11 @@ public struct NarrationIntroView: View {
         }
     }
 
+    /// Starts microphone capture for the mirror demo and auto-advances after trailing silence.
+    ///
+    /// Polls `averagePowerDecibels()` every 100 ms: once speech exceeds -38 dB,
+    /// 9 consecutive silent ticks (~0.9 s) stop recording, delete the temp file,
+    /// and transition to `.wellDone`.
     private func startHandsFreeDemo() {
         guard !isListening, step == .practice else { return }
         demoListenTask?.cancel()

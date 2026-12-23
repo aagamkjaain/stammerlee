@@ -1,4 +1,11 @@
-"""FastAPI REST API for iOS and mobile clients to analyze audio for stuttering."""
+"""FastAPI REST API for iOS and mobile clients to analyze audio for stuttering.
+
+Exposes endpoints for:
+- ``GET /health``: Liveness check and active model path reporting.
+- ``POST /analyze``: End-to-end stutter detection, ASR transcription, and word alignment.
+- ``POST /align-prolonged``: Character-level CTC forced alignment for prolonged-speech scoring.
+- ``POST /tts``: Neural text-to-speech synthesis via Kokoro ONNX.
+"""
 
 from __future__ import annotations
 
@@ -30,8 +37,13 @@ ALLOWED_EXTENSIONS = {".wav", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".flac"}
 
 
 def ensure_model_checkpoint(model_path: str = DEFAULT_MODEL_PATH) -> None:
-    """Download best.pt from Hugging Face if it isn't present locally."""
+    """Download best.pt from Hugging Face if it isn't present locally.
+
+    Streams to a temporary ``.pt.tmp`` file first and atomically renames it on
+    completion so a partial/interrupted download never leaves a corrupt checkpoint.
+    """
     target = Path(model_path)
+    # Skip download when a non-empty checkpoint already exists on disk.
     if target.exists() and target.stat().st_size > 0:
         return
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -43,7 +55,11 @@ def ensure_model_checkpoint(model_path: str = DEFAULT_MODEL_PATH) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Preload classifier, thresholds, and ASR backend once at startup."""
+    """Preload classifier, thresholds, and ASR backend once at startup.
+
+    Set ``STUTTER_SKIP_PRELOAD=1`` (e.g. during unit tests or lightweight CLI imports)
+    to defer checkpoint downloads and model initialization.
+    """
     if os.getenv("STUTTER_SKIP_PRELOAD", "0") != "1":
         ensure_model_checkpoint(DEFAULT_MODEL_PATH)
         ensure_kokoro_checkpoints()
@@ -76,7 +92,13 @@ def health() -> dict[str, str]:
 
 @app.post("/analyze")
 async def analyze_audio(file: UploadFile = File(...)) -> dict[str, Any]:
-    """Analyze an uploaded audio sample and return stutter timestamps, types, and words."""
+    """Analyze an uploaded audio sample and return stutter timestamps, types, and words.
+
+    Validates the file extension and non-empty payload, writes the upload to a
+    temporary file preserving its extension (so ffmpeg can infer the container format),
+    runs the detection pipeline, and always cleans up the temporary file.
+    """
+    # Strip any directory components from the client-supplied filename.
     filename = Path(file.filename or "recording.m4a").name
     suffix = Path(filename).suffix.lower() or ".m4a"
     if suffix not in ALLOWED_EXTENSIONS:
@@ -91,6 +113,7 @@ async def analyze_audio(file: UploadFile = File(...)) -> dict[str, Any]:
 
     tmp_path: Path | None = None
     try:
+        # Persist upload to disk because ffmpeg and soundfile decode from a file path.
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
             tmp.write(payload_bytes)
             tmp_path = Path(tmp.name)
@@ -103,6 +126,7 @@ async def analyze_audio(file: UploadFile = File(...)) -> dict[str, Any]:
             cfg=cfg,
             resources=resources,
         )
+        # Restore the original upload filename instead of the temporary file name.
         result["file"] = filename
         return result
     except HTTPException:
@@ -119,7 +143,10 @@ async def align_prolonged(
     file: UploadFile = File(...),
     target_text: str = Form(...),
 ) -> dict[str, Any]:
-    """Force-align uploaded audio against target_text and measure vowel prolongation."""
+    """Force-align uploaded audio against target_text and measure vowel prolongation.
+
+    Returns per-word onset durations, prolongation flags, and coaching feedback.
+    """
     filename = Path(file.filename or "recording.m4a").name
     suffix = Path(filename).suffix.lower() or ".m4a"
     if suffix not in ALLOWED_EXTENSIONS:
@@ -140,6 +167,7 @@ async def align_prolonged(
 
         return align_prolonged_speech(tmp_path, target_text)
     except ValueError as exc:
+        # Surface validation errors (e.g. empty/non-alphabetic target_text or too-short audio) as 400.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Forced alignment failed: {exc}") from exc
@@ -149,6 +177,8 @@ async def align_prolonged(
 
 
 class TTSRequest(BaseModel):
+    """Request payload for the Kokoro text-to-speech endpoint."""
+
     text: str
     voice: str = "af_heart"
     speed: float = 1.0

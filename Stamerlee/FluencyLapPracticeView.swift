@@ -3,7 +3,9 @@ import Speech
 import AVFoundation
 
 // MARK: - Daily Challenge Practice View
-/// Timed 60-second word-speaking challenge that verifies spoken words and checks fluency in the background.
+/// Timed 60-second word-speaking challenge ("Fluency Lap") that loads a word pool,
+/// hosts `FluencyLapHandsFreeView`, updates personal-best/previous fluent word counts,
+/// and presents the end-of-lap analysis summary.
 public struct FluencyLapPracticeView: View {
     @Bindable public var state: AppState
     @State private var showAnalysis: Bool = false
@@ -80,6 +82,7 @@ public struct FluencyLapPracticeView: View {
                         spokenWordsCount = totalSpoken
                         fluentWordsCount = fluentCount
                         stutteredWordsCount = stutteredCount
+                        // Record fluent word count as the session score and update personal best if exceeded.
                         state.fluencyLapPreviousWordCount = fluentCount
                         if fluentCount > state.fluencyLapPersonalBest {
                             state.fluencyLapPersonalBest = fluentCount
@@ -163,6 +166,8 @@ public struct FluencyLapPracticeView: View {
         .preferredColorScheme(.dark)
     }
 
+    /// Consumes prefetched Fluency Lap words when available (immediately refilling the cache),
+    /// or fetches a fresh batch from `AppState`.
     @MainActor
     private func loadWords() async {
         if let cached = state.prefetchedFluencyLapWords, !cached.isEmpty {
@@ -376,6 +381,7 @@ private struct FluencyLapHandsFreeView: View {
         }
     }
 
+    /// Starts the 60-second countdown once on the user's first microphone tap and auto-finishes at `0`.
     private func startTimerIfNeeded() {
         guard !hasStartedTimer else { return }
         hasStartedTimer = true
@@ -393,6 +399,8 @@ private struct FluencyLapHandsFreeView: View {
         }
     }
 
+    /// Opens `ContinuousWordDetector` for the current prompt, wiring live Apple STT transcripts,
+    /// VAD silence-flush Whisper fallbacks, and recognizer restart token-offset resets.
     private func startListeningForWord() {
         startTimerIfNeeded()
         matchedTokenOffset = 0
@@ -426,6 +434,9 @@ private struct FluencyLapHandsFreeView: View {
         }
     }
 
+    /// Evaluates incremental `SFSpeechRecognizer` transcripts against `currentWord`.
+    /// Uses `matchedTokenOffset` so earlier matched tokens are not re-evaluated after recognizer updates;
+    /// on match, slices the word's WAV audio and advances immediately.
     private func handleTranscriptUpdate(_ transcript: String) {
         guard isListening else { return }
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -458,6 +469,8 @@ private struct FluencyLapHandsFreeView: View {
         }
     }
 
+    /// Handles manual mic-stop: first checks the live Apple STT snapshot for a match, and if unmatched,
+    /// sends the stopped WAV clip to the local Whisper/stutter API as a fallback before prompting retry.
     private func handleManualMicClose() {
         guard isListening else { return }
         let targetWord = currentWord
@@ -477,6 +490,7 @@ private struct FluencyLapHandsFreeView: View {
             return
         }
 
+        // Whisper fallback: Apple STT missed the word, so transcribe & check fluency via StutterDetectorClient.
         isCheckingFallback = true
         Task { @MainActor in
             defer {
@@ -508,6 +522,9 @@ private struct FluencyLapHandsFreeView: View {
         }
     }
 
+    /// Invoked by `ContinuousWordDetector`'s VAD after ~0.95s of post-speech silence while still listening.
+    /// Runs Whisper fallback on the flushed WAV slice; if it matches `targetWord`, advances using the
+    /// already-computed `stutterEvents == 0` fluency result without queueing a duplicate background check.
     private func handleSilenceFallback(audioURL: URL?) {
         guard isListening, !isCheckingFallback, let audioURL else {
             if let audioURL { try? FileManager.default.removeItem(at: audioURL) }
@@ -561,6 +578,8 @@ private struct FluencyLapHandsFreeView: View {
             .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
     }
 
+    /// Fuzzy token matcher: accepts exact matches, simple plural/singular `s` variants (length >= 3),
+    /// or Levenshtein distance <= 1 for words >= 5 characters sharing the first or last character.
     private static func matches(_ spoken: String, target: String) -> Bool {
         if spoken == target { return true }
         if target.count >= 3 && (spoken == target + "s" || target == spoken + "s") {
@@ -598,6 +617,8 @@ private struct FluencyLapHandsFreeView: View {
         }
     }
 
+    /// Advances to the next word immediately after a match, recording fluency from `precomputedFluent`
+    /// (Whisper fallback) or queueing an asynchronous background stutter check on `wordAudioURL`.
     private func advanceMatchedWord(wordAudioURL: URL?, precomputedFluent: Bool? = nil) {
         stopListeningOnly()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -618,6 +639,8 @@ private struct FluencyLapHandsFreeView: View {
         loadMoreWordsIfNeeded()
     }
 
+    /// Sends the matched word's WAV slice to `StutterDetectorClient().analyzeAudio` in the background,
+    /// incrementing `fluentWordsCount` when `stutterEvents == 0` (or defaulting to fluent if offline).
     private func enqueueBackgroundStutterCheck(audioURL: URL?) {
         guard let audioURL else {
             fluentWordsCount += 1
@@ -642,6 +665,7 @@ private struct FluencyLapHandsFreeView: View {
         pendingCheckTasks.append(task)
     }
 
+    /// Prefetches additional words when fewer than 5 prompts remain in `wordPool`.
     private func loadMoreWordsIfNeeded() {
         guard !isFetchingMore, currentWordIndex >= max(0, wordPool.count - 5) else { return }
         isFetchingMore = true
@@ -670,6 +694,8 @@ private struct FluencyLapHandsFreeView: View {
         pendingCheckTasks.removeAll()
     }
 
+    /// Stops audio capture and waits up to 2.5 seconds for any in-flight background stutter checks
+    /// to settle before invoking `onFinish` with the final spoken, fluent, and stuttered counts.
     private func finishSession() {
         guard !isFinalizing else { return }
         timerTask?.cancel()
@@ -687,6 +713,7 @@ private struct FluencyLapHandsFreeView: View {
             return
         }
 
+        // Race all pending background stutter checks against a 2.5s timeout so finish never hangs.
         isFinalizing = true
         Task { @MainActor in
             await withTaskGroup(of: Void.self) { group in
@@ -726,6 +753,9 @@ private final class ContinuousWordDetector {
     private var onSilenceFlush: ((URL?) -> Void)?
     private var onRecognitionRestart: (() -> Void)?
 
+    /// Configures `AVAudioSession`, opens the initial WAV slice, installs the `AVAudioEngine` tap
+    /// (feeding both `SFSpeechRecognizer` and `currentWordFile` while tracking `-45.0 dB` RMS speech activity),
+    /// and starts the VAD silence monitor.
     func start(
         onTranscript: @escaping (String) -> Void,
         onSilenceFlush: @escaping (URL?) -> Void,
@@ -848,6 +878,7 @@ private final class ContinuousWordDetector {
         }
     }
 
+    /// Rotates the active WAV file when a word is matched so the completed clip can be analyzed independently.
     func consumeMatchedWordAudio() -> URL? {
         hasDetectedSpeech = false
         lastAdvanceTime = Date()
@@ -877,6 +908,8 @@ private final class ContinuousWordDetector {
         return finishedURL
     }
 
+    /// Polls every 100ms; if speech was detected and silence persists for >= 0.95s (with a 1.0s cooldown
+    /// since the last word advance), rotates the WAV file and invokes `onSilenceFlush` for Whisper fallback.
     private func startVADMonitor() {
         vadMonitorTask?.cancel()
         vadMonitorTask = Task { @MainActor [weak self] in
@@ -1181,6 +1214,9 @@ public struct SpeakPracticeScreen: View {
         }
     }
 
+    /// Starts audio recording (when `onPromptRecorded` is provided) and polls RMS power every 100ms.
+    /// Speech above `-38.0 dB` advances `spokenProgress`; 8 consecutive silent ticks (~0.8s) after speech
+    /// or an 8.0s max cap triggers `stopListeningAndAdvance()`.
     private func startListening() {
         guard !isListening else { return }
 
@@ -1240,6 +1276,8 @@ public struct SpeakPracticeScreen: View {
         }
     }
 
+    /// Stops recording, awaits any pending `onPromptRecorded` alignment check, and advances on pass
+    /// or increments `failedAttemptsForCurrentWord` on fail (unlocking "Skip Word" after 4 failures).
     @MainActor
     private func stopListeningAndAdvance() {
         let indexSnapshot = currentWordIndex

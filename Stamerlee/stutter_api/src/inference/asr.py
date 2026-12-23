@@ -1,4 +1,11 @@
-"""Swappable ASR backends with word-level timestamps for disfluent speech."""
+"""Swappable ASR backends with word-level timestamps for disfluent speech.
+
+Provides a common ``ASRBackend`` interface over:
+- ``FasterWhisperASR``: CTranslate2-backed Whisper with a disfluent ``initial_prompt``
+  to discourage the decoder from silently cleaning up repetitions and fillers.
+- ``Wav2Vec2CTCASR``: Verbatim CTC acoustic decoding without an external language model.
+- ``WhisperXASR``: Whisper transcription followed by Wav2Vec2 forced alignment.
+"""
 
 from __future__ import annotations
 
@@ -41,6 +48,7 @@ class FasterWhisperASR(ASRBackend):
             # faster-whisper / CTranslate2 supports cuda and cpu (not mps directly)
             device = "cuda" if torch.cuda.is_available() else "cpu"
         if compute_type == "auto":
+            # Use float16 on GPU for speed, int8 quantization on CPU.
             compute_type = "float16" if device == "cuda" else "int8"
 
         self.language = language
@@ -52,6 +60,8 @@ class FasterWhisperASR(ASRBackend):
         waveform: np.ndarray,
         sample_rate: int = 16000,
     ) -> list[dict[str, Any]]:
+        """Transcribe a 16 kHz mono float32 waveform into word-timestamped dicts."""
+        # condition_on_previous_text=False prevents hallucination loops across disfluent pauses.
         segments, _ = self.model.transcribe(
             waveform,
             language=self.language,
@@ -107,16 +117,18 @@ class Wav2Vec2CTCASR(ASRBackend):
         waveform: np.ndarray,
         sample_rate: int = 16000,
     ) -> list[dict[str, Any]]:
+        """Run greedy CTC decoding and map character runs between '|' separators to words."""
         import torch
 
         inputs = self.processor(
             waveform, sampling_rate=sample_rate, return_tensors="pt", padding=True
         )
         with torch.no_grad():
+            # logits shape: (1, num_frames, vocab_size)
             logits = self.model(inputs.input_values.to(self.device)).logits
         pred_ids = torch.argmax(logits, dim=-1)[0].cpu().tolist()
 
-        # Frame-level CTC decoding into word timestamps
+        # Frame-level CTC decoding into word timestamps using uniform frame duration.
         duration_sec = len(waveform) / sample_rate
         sec_per_frame = duration_sec / max(len(pred_ids), 1)
         blank_id = self.processor.tokenizer.pad_token_id
@@ -128,6 +140,7 @@ class Wav2Vec2CTCASR(ASRBackend):
         prev_id = None
 
         for idx, tok_id in enumerate(pred_ids):
+            # Collapse consecutive duplicate token IDs and skip CTC blank tokens.
             if tok_id != prev_id and tok_id != blank_id:
                 tok = self.processor.tokenizer.convert_ids_to_tokens(tok_id)
                 t_sec = idx * sec_per_frame
@@ -148,6 +161,7 @@ class Wav2Vec2CTCASR(ASRBackend):
                     cur_chars.append(tok)
             prev_id = tok_id
 
+        # Flush trailing word if the utterance did not end with a '|' separator.
         if cur_chars and cur_start is not None:
             words.append(
                 {
@@ -193,6 +207,7 @@ class WhisperXASR(ASRBackend):
         waveform: np.ndarray,
         sample_rate: int = 16000,
     ) -> list[dict[str, Any]]:
+        """Transcribe with Whisper and refine word timestamps using WhisperX alignment."""
         result = self.model.transcribe(waveform, batch_size=16)
         align_model, metadata = self._whisperx.load_align_model(
             language_code=self.language, device=self.device

@@ -3,16 +3,28 @@ import UIKit
 import TipKit
 
 // MARK: - Home Dashboard View (Screenshot 2: "Welcome")
-/// Main application hub with daily goals, exercise modules, and bottom tab bar.
+/// Main application hub displaying the Daily Challenge (Fluency Lap) card,
+/// progressive Exercise modules, Practice modules, and an elastic overscroll header.
+///
+/// Coordinates TipKit walkthrough popovers (`walkthroughStep` 1–6), staggered card
+/// entrance animations, and background prefetching of exercise content on appear.
 public struct HomeDashboardView: View {
+    /// Shared observable application state driving navigation, unlocks, and streaks.
     @Bindable public var state: AppState
+    /// Namespace used for matched-geometry transitions of the top header banner.
     @Environment(\.headerNamespace) private var headerNamespace
     
+    /// Controls presentation of the locked-exercise prerequisite alert.
     @State private var showLockedAlert: Bool = false
+    /// Title displayed in the locked-exercise alert.
     @State private var lockedAlertTitle: String = "Exercise Locked"
+    /// Descriptive unlock requirement message shown in the locked-exercise alert.
     @State private var lockedAlertMessage: String = ""
+    /// Drives the staggered spring entrance animation for dashboard sections.
     @State private var cardsAppeared: Bool = true
+    /// Tracks positive downward pull-to-overscroll distance (in points) for elastic header scaling.
     @State private var scrollOverscroll: CGFloat = 0
+    /// TipKit tips for each sequential walkthrough step (steps 1–6).
     private let exercisesTip = ExercisesWalkthroughTip()
     private let dailyChallengeTip = DailyChallengeWalkthroughTip()
     private let pictureDescriptionTip = PictureDescriptionWalkthroughTip()
@@ -20,6 +32,8 @@ public struct HomeDashboardView: View {
     private let dialSceneTip = DialSceneWalkthroughTip()
     private let narrationTip = NarrationWalkthroughTip()
 
+    /// Returns the currently active TipKit walkthrough step (`1...6`), or `nil` when
+    /// all exercises are completed or the walkthrough step is outside the active range.
     private var activeWalkthroughStep: Int? {
         guard !state.hasCompletedAllExercises, state.walkthroughStep >= 1, state.walkthroughStep <= 6 else {
             return nil
@@ -27,6 +41,7 @@ public struct HomeDashboardView: View {
         return state.walkthroughStep
     }
     
+    /// Creates the home dashboard bound to the shared `AppState`.
     public init(state: AppState) {
         self.state = state
     }
@@ -39,12 +54,12 @@ public struct HomeDashboardView: View {
                 .ignoresSafeArea()
             
             VStack(alignment: .leading, spacing: 0) {
-                // Top Header Banner (stretches elastically on overscroll)
+                // Top Header Banner: scales proportionally from its top edge on downward overscroll.
                 headerImageView
                     .scaleEffect(1.0 + max(0, scrollOverscroll) / 220.0, anchor: .top)
                     .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.82), value: scrollOverscroll)
 
-                // Header Bar
+                // Header Bar: "Welcome" title + Profile avatar button with subtle downward parallax.
                 HStack {
                     Text("Welcome")
                         .font(.system(size: 32, weight: .bold, design: .rounded))
@@ -60,6 +75,7 @@ public struct HomeDashboardView: View {
                             imageData: state.profileAvatarData,
                             size: 38
                         )
+                        // Hide the static avatar while the hero transition overlay is in flight.
                         .opacity(state.isHeroAvatarTransitionActive ? 0 : 1)
                         .reportProfileAvatarFrame(.home)
                     }
@@ -70,6 +86,7 @@ public struct HomeDashboardView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, -48)
                 .padding(.bottom, 10)
+                // Parallax shift (28% of overscroll) keeps the header bar aligned with the stretched banner.
                 .offset(y: max(0, scrollOverscroll) * 0.28)
                 .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.82), value: scrollOverscroll)
 
@@ -77,6 +94,7 @@ public struct HomeDashboardView: View {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
+                            // Zero-height geometry probe measuring pull-down overscroll in the "homeScroll" space.
                             Color.clear
                                 .frame(height: 0)
                                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -85,7 +103,7 @@ public struct HomeDashboardView: View {
                                     scrollOverscroll = max(0, minY)
                                 }
 
-                            // Fluency Lap Card
+                            // Fluency Lap (Daily Challenge) Card — TipKit walkthrough step 2.
                             fluencyLapCard
                                 .id("dailyChallengeSection")
                                 .overlay(alignment: .bottom) {
@@ -93,6 +111,7 @@ public struct HomeDashboardView: View {
                                         FloatingBelowTipView(tip: dailyChallengeTip)
                                     }
                                 }
+                                // Elevate zIndex when step 2 is active so the floating tip renders above sibling sections.
                                 .zIndex(activeWalkthroughStep == 2 ? 60 : 10)
                                 .offset(y: cardsAppeared ? 0 : 36)
                                 .scaleEffect(cardsAppeared ? 1.0 : 0.94)
@@ -250,6 +269,7 @@ public struct HomeDashboardView: View {
                 .coordinateSpace(name: "homeScroll")
                 .zIndex(20)
                 .onAppear {
+                    // Briefly defer auto-scrolling so layout settles before centering the active TipKit target.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         withAnimation(.easeInOut(duration: 0.35)) {
                             switch activeWalkthroughStep {
@@ -271,6 +291,7 @@ public struct HomeDashboardView: View {
             }
         }
         .onAppear {
+            // Configure TipKit once, ensure cards are visible, and warm up exercise assets/data.
             TipKitBootstrap.configureIfNeeded()
             cardsAppeared = true
             state.prefetchUnlockedProlongedLevels()
@@ -286,6 +307,7 @@ public struct HomeDashboardView: View {
     }
     
     // MARK: - Top Header Image
+    /// Renders the top decorative header banner with asset-name fallbacks and matched-geometry support.
     @ViewBuilder
     private var headerImageView: some View {
         Group {
@@ -307,6 +329,8 @@ public struct HomeDashboardView: View {
     }
 
     // MARK: - Fluency Lap Card (with integrated Streak)
+    /// Daily Challenge card displaying the mascot illustration, current streak pill,
+    /// 7-day weekday completion tracker, and Start CTA.
     private var fluencyLapCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Top Section: Illustration + Title + Streak Badge + Subtitle
@@ -400,6 +424,7 @@ public struct HomeDashboardView: View {
             .padding(.vertical, 2)
 
             Button {
+                // Play feedback, dismiss the Daily Challenge TipKit step, and route to intro or countdown.
                 AppSoundEffectPlayer.shared.play("normalclick")
                 dailyChallengeTip.invalidate(reason: .actionPerformed)
                 if state.hasCompletedFluencyLapIntro {
@@ -422,6 +447,8 @@ public struct HomeDashboardView: View {
         .shadow(color: Color.black.opacity(0.06), radius: 7, x: 0, y: 3)
     }
     
+    /// Wraps `ExerciseRowCard` with lock gating: unlocked rows run `action`, while locked rows
+    /// trigger haptic feedback and present an alert explaining the prerequisite.
     private func exerciseRow(
         title: String,
         subtitle: String,
@@ -444,6 +471,7 @@ public struct HomeDashboardView: View {
         )
     }
     
+    /// Triggers a warning haptic and populates the locked-exercise alert for the tapped module.
     private func triggerLockedAlert(title: String) {
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         switch title {
@@ -544,8 +572,10 @@ private struct ExerciseRowCard: View {
 
 
 /// TipKit popover positioned above its anchor card without shifting surrounding layout.
+/// Uses a background `GeometryReader` to track `tipHeight` dynamically and offset upward.
 private struct FloatingAboveTipView<T: Tip>: View {
     let tip: T
+    /// Measured height of the rendered `TipView`, initialized to a safe default estimate.
     @State private var tipHeight: CGFloat = 112
 
     var body: some View {
@@ -574,8 +604,10 @@ private struct FloatingAboveTipView<T: Tip>: View {
 }
 
 /// TipKit popover positioned below its anchor card without shifting surrounding layout.
+/// Uses a background `GeometryReader` to track `tipHeight` dynamically and offset downward.
 private struct FloatingBelowTipView<T: Tip>: View {
     let tip: T
+    /// Measured height of the rendered `TipView`, initialized to a safe default estimate.
     @State private var tipHeight: CGFloat = 112
 
     var body: some View {

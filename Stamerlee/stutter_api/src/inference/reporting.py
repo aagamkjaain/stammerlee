@@ -19,6 +19,7 @@ def build_result_payload(
 ) -> dict[str, Any]:
     """Build the structured JSON output matching the project specification."""
     by_type = dict(Counter(ev["type"] for ev in events))
+    # Guard against zero-duration inputs when computing events-per-minute.
     duration_min = max(duration_sec / 60.0, 1e-6)
     stutter_rate_per_min = round(len(events) / duration_min, 1)
 
@@ -80,6 +81,7 @@ def save_annotated_waveform_plot(
     """Save an annotated waveform plot with color-coded stutter regions and word labels."""
     import matplotlib
 
+    # Force headless Agg backend so plotting works inside API/Docker servers without a display.
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.patches import Patch
@@ -90,7 +92,7 @@ def save_annotated_waveform_plot(
     times = np.arange(len(waveform), dtype=np.float32) / sample_rate
     fig, ax = plt.subplots(figsize=(14, 4.5), dpi=150)
 
-    # Downsample waveform for fast plotting if long
+    # Downsample waveform to <= ~20k points for fast rendering on long recordings.
     step = max(1, len(waveform) // 20000)
     ax.plot(times[::step], waveform[::step], color="#34495e", linewidth=0.5, alpha=0.8)
 

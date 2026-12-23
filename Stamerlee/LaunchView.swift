@@ -1,7 +1,8 @@
 import SwiftUI
 
 // MARK: - Launch Screen
-/// Minimalist brand launch screen with centered "Stamerlee" typography.
+/// Minimalist brand launch screen with centered "Stamerlee" typography that
+/// auto-routes to `.homeDashboard` (if authenticated) or `.welcome` after 1.8s.
 public struct LaunchView: View {
     @Bindable public var state: AppState
 
@@ -40,6 +41,7 @@ public struct LaunchView: View {
 
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.8))
+                // Guard against navigating if the user/system already left `.launch` before the timer fired.
                 if state.currentScreen == .launch {
                     state.navigate(to: state.isAuthenticated ? .homeDashboard : .welcome)
                 }
@@ -58,7 +60,9 @@ public struct WelcomeView: View {
     @State private var cloudsIn: Bool = false
     @State private var cloudsOut: Bool = false
     @State private var textVisible: Bool = false
+    /// Prevents duplicate navigation if `onAppear` re-fires during transition.
     @State private var hasAdvanced: Bool = false
+    /// Encodes the three-stage cloud choreography: `0` = offscreen entry, `1` = resting, `2` = drifting out.
     private var cloudPhase: Int { cloudsOut ? 2 : (cloudsIn ? 1 : 0) }
 
     public init(state: AppState) {
@@ -139,6 +143,7 @@ public struct WelcomeView: View {
     ]
 
     // MARK: - Animated Clouds Layer
+    /// Renders all clouds with staggered entrance/exit delays driven by `cloudPhase`.
     @ViewBuilder
     private func cloudsLayer(w: CGFloat, h: CGFloat) -> some View {
         ZStack {
@@ -166,6 +171,7 @@ public struct WelcomeView: View {
     }
 
     // MARK: - Natural Twinkling Stars & Motes Layer
+    /// Positions decorative twinkling stars and floating motes around the welcome copy.
     @ViewBuilder
     private func starsLayer(w: CGFloat, h: CGFloat) -> some View {
         ZStack {
@@ -182,6 +188,7 @@ public struct WelcomeView: View {
     }
 
     // MARK: - Asset Image Loader Helper
+    /// Loads a named image from the asset catalog, falling back to a direct bundle PNG lookup.
     @ViewBuilder
     private func assetImage(_ name: String) -> some View {
         if let uiImage = UIImage(named: name) ?? UIImage(contentsOfFile: Bundle.main.path(forResource: name, ofType: "png") ?? "") {

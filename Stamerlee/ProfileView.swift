@@ -3,6 +3,8 @@ import PhotosUI
 import UIKit
 import UserNotifications
 
+/// View modifier that measures the view's global frame and forwards it to the
+/// environment's `profileAvatarFrameReporter` for hero avatar transitions.
 private struct ProfileAvatarFrameReportingModifier: ViewModifier {
     let slot: ProfileAvatarSlot
     @Environment(\.profileAvatarFrameReporter) private var report
@@ -22,10 +24,12 @@ private struct ProfileAvatarFrameReportingModifier: ViewModifier {
 }
 
 extension View {
+    /// Reports this view's global frame under `slot` for hero avatar transition coordination.
     func reportProfileAvatarFrame(_ slot: ProfileAvatarSlot) -> some View {
         modifier(ProfileAvatarFrameReportingModifier(slot: slot))
     }
 
+    /// Applies a staggered spring drop-in entrance animation keyed by section `index`.
     func dropIn(_ shown: Bool, index: Int) -> some View {
         offset(y: shown ? 0 : 20)
             .opacity(shown ? 1 : 0)
@@ -38,14 +42,25 @@ extension View {
 }
 
 // MARK: - Profile
-/// Personal progress and settings screen presented from the dashboard's Profile tab.
+/// Personal progress, reminder settings, and account management screen presented from the dashboard.
+///
+/// Features an elastic overscroll header banner, inline name editing, `PhotosPicker` avatar
+/// customization, a 2-column Weekly Summary score grid linking to `ExerciseProgressDetailView`,
+/// daily local notification scheduling, and account/legal actions.
 public struct ProfileView: View {
+    /// Shared observable application state.
     @Bindable public var state: AppState
+    /// Whether the inline display-name text field is currently active.
     @State private var isEditingName = false
+    /// Draft display name edited in the inline text field before committing.
     @State private var tempName = ""
+    /// Focus binding for the inline display-name text field.
     @FocusState private var isNameFieldFocused: Bool
+    /// Selected item from `PhotosPicker` awaiting async image data loading.
     @State private var selectedPhoto: PhotosPickerItem?
+    /// Triggers the staggered `dropIn` entrance animations when the view appears.
     @State private var didAppearContent = false
+    /// Tracks positive downward pull-to-overscroll distance (in points) for elastic header scaling.
     @State private var scrollOverscroll: CGFloat = 0
 
     // Alerts and sheets
@@ -54,15 +69,18 @@ public struct ProfileView: View {
     @State private var showLegalSheet = false
     @State private var legalSheetTitle = "Terms of Service"
     @State private var legalSheetContent = ""
+    /// Incremented after scheduling a reminder to trigger `.sensoryFeedback(.success, ...)`.
     @State private var reminderSuccessTrigger = 0
     @State private var showNotAttemptedAlert = false
     @State private var notAttemptedAlertTitle = "Exercise Not Attempted"
     @State private var notAttemptedAlertMessage = "This exercise has not been attempted yet."
 
+    /// Creates the profile screen bound to the shared `AppState`.
     public init(state: AppState) {
         self.state = state
     }
 
+    /// Formats `state.reminderTime` as a localized short time string (e.g. "9:00 AM").
     private var formattedReminderTime: String {
         let formatter = DateFormatter()
         formatter.timeStyle = .short
@@ -74,6 +92,7 @@ public struct ProfileView: View {
             StamerleeTheme.backgroundDark
                 .ignoresSafeArea()
 
+            // Top header banner scales elastically from its top edge on downward overscroll.
             headerImageView
                 .ignoresSafeArea(edges: .top)
                 .scaleEffect(1.0 + max(0, scrollOverscroll) / 220.0, anchor: .top)
@@ -81,6 +100,7 @@ public struct ProfileView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
+                    // Zero-height geometry probe measuring pull-down overscroll in the "profileScroll" space.
                     Color.clear
                         .frame(height: 0)
                         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -150,6 +170,7 @@ public struct ProfileView: View {
     }
 
     // MARK: - Profile Header
+    /// Top profile area containing navigation controls, avatar picker, inline name editor, and join date.
     private var profileHeader: some View {
         ZStack(alignment: .topTrailing) {
             Color.clear
@@ -304,6 +325,7 @@ public struct ProfileView: View {
             .padding(.top, 40)
         }
         .task(id: selectedPhoto) {
+            // Asynchronously load the picked photo, compress to JPEG when possible, persist, and trigger haptic feedback.
             guard let selectedPhoto else { return }
             guard let data = try? await selectedPhoto.loadTransferable(type: Data.self) else { return }
             if let uiImage = UIImage(data: data), let compressed = uiImage.jpegData(compressionQuality: 0.85) {
@@ -317,6 +339,7 @@ public struct ProfileView: View {
         }
     }
 
+    /// Decorative profile header image with asset fallbacks and a bottom gradient fade into the dark background.
     private var headerImageView: some View {
         Group {
             if let uiImage = UIImage(named: "profile") ?? UIImage(named: "ProfileHeader") ?? UIImage(contentsOfFile: Bundle.main.path(forResource: "profile", ofType: "png") ?? "") {
@@ -347,7 +370,8 @@ public struct ProfileView: View {
         )
     }
 
-    /// Persists an edited display name and closes the inline name editor.
+    /// Persists a non-empty trimmed display name to both `profileName` and `userName`,
+    /// saves progress state, plays a light haptic, and closes the inline name editor.
     private func commitName() {
         let trimmed = tempName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
@@ -363,6 +387,7 @@ public struct ProfileView: View {
     }
 
     // MARK: - Practice Reminder Card
+    /// Card allowing the user to enable/disable daily local practice notifications and pick a time.
     private var reminderCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -435,6 +460,7 @@ public struct ProfileView: View {
     }
 
     // MARK: - Account Section (Log Out & Delete Account Buttons)
+    /// Section containing destructive/session actions for logging out or deleting the account.
     private var accountSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("Account")
@@ -484,6 +510,7 @@ public struct ProfileView: View {
     }
 
     // MARK: - Legal Hypertext Section
+    /// Footer links opening the Terms of Service and Privacy Policy sheets alongside the app version.
     private var legalHypertextSection: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
@@ -521,6 +548,8 @@ public struct ProfileView: View {
     }
 
     // MARK: - Notification Helpers
+    /// Requests notification authorization and schedules a daily reminder at `time`,
+    /// reverting `state.reminderEnabled` to `false` if permission is denied.
     private func requestAndScheduleReminder(at time: Date) {
         let center = UNUserNotificationCenter.current()
         Task { @MainActor in
@@ -533,6 +562,7 @@ public struct ProfileView: View {
         }
     }
 
+    /// Replaces any existing pending notifications with a repeating daily calendar trigger at `time`.
     private func scheduleNotification(at time: Date) {
         let center = UNUserNotificationCenter.current()
         center.removeAllPendingNotificationRequests()
@@ -550,10 +580,12 @@ public struct ProfileView: View {
         reminderSuccessTrigger += 1
     }
 
+    /// Cancels all pending local practice reminder notifications.
     private func cancelReminders() {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     }
 
+    /// Populates and presents the Terms of Service modal sheet.
     private func openTerms() {
         legalSheetTitle = "Terms of Service"
         legalSheetContent = """
@@ -568,6 +600,7 @@ public struct ProfileView: View {
         showLegalSheet = true
     }
 
+    /// Populates and presents the Privacy Policy modal sheet.
     private func openPrivacyPolicy() {
         legalSheetTitle = "Privacy Policy"
         legalSheetContent = """
@@ -581,6 +614,7 @@ public struct ProfileView: View {
         showLegalSheet = true
     }
 
+    /// Styled section header label used across profile settings groups.
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
             .font(.system(size: 18, weight: .bold, design: .rounded))
@@ -588,6 +622,7 @@ public struct ProfileView: View {
     }
 
     // MARK: - Stats Section (Smooth Speech Score)
+    /// View model representing a single exercise card in the 2-column Weekly Summary grid.
     private struct ExerciseHighScoreItem: Identifiable {
         let type: ExerciseDetailType
         let displayTitle: String
@@ -598,6 +633,8 @@ public struct ProfileView: View {
         var iconName: String { type.iconName }
     }
 
+    /// Builds the four summary items, resolving each score from the current week's average
+    /// first, then falling back to the most recent score (or `prolongedEasyScore`) and `0.0`.
     private var exerciseHighScoreItems: [ExerciseHighScoreItem] {
         [
             ExerciseHighScoreItem(
@@ -623,7 +660,7 @@ public struct ProfileView: View {
         ]
     }
 
-    /// Returns `true` when the user has recorded at least one attempt or score for `type`.
+    /// Returns `true` when the user has recorded at least one attempt, completion, or score for `type`.
     private func isExercisePerformed(_ type: ExerciseDetailType) -> Bool {
         switch type {
         case .prolongedSpeech:
@@ -637,6 +674,8 @@ public struct ProfileView: View {
         }
     }
 
+    /// Two-column grid of weekly summary cards; tapping a performed card navigates to
+    /// `ExerciseProgressDetailView`, while unperformed cards present an informational alert.
     private var statsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
@@ -677,6 +716,7 @@ public struct ProfileView: View {
         }
     }
 
+    /// Renders an individual summary card with its icon, formatted score out of 10, and progress bar.
     private func exerciseBlockCard(item: ExerciseHighScoreItem, isPerformed: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             // Top Row: 3D Icon on left, Title on right
@@ -775,6 +815,7 @@ public struct ProfileView: View {
 }
 
 // MARK: - Legal Document Viewer Sheet
+/// Modal dark-themed sheet displaying scrollable legal copy (Terms of Service or Privacy Policy).
 private struct LegalDocumentSheet: View {
     let title: String
     let content: String

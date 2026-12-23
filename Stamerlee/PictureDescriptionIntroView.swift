@@ -7,13 +7,22 @@ import SwiftUI
 // 3. Demo practice with picture preview, instruction text, and purple glass microphone
 // 4. "Well done!" celebration with Confetti particle explosion and automatic navigation to practice
 
+/// Discrete steps in the four-screen Picture Description onboarding flow.
 public enum PictureDescriptionFlowStep: Int, CaseIterable {
+    /// Welcome screen introducing Picture Description.
     case intro = 1
+    /// Brief explanation of how the exercise works (tap anywhere to advance).
     case encouragement = 2
+    /// Interactive demo with a sample image and hands-free or tap-to-stop mic.
     case practice = 3
+    /// Celebration screen with confetti that transitions into real practice.
     case wellDone = 4
 }
 
+/// Four-step animated onboarding experience for Picture Description.
+///
+/// Guides the user through an introduction, quick explanation, sample-image
+/// speaking demo, and celebration before launching `PictureDescriptionEasyView`.
 public struct PictureDescriptionIntroView: View {
     @Bindable public var state: AppState
 
@@ -114,6 +123,8 @@ public struct PictureDescriptionIntroView: View {
             withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
                 floatAnim = true
             }
+            // Preload the first Unsplash photo and Vision/FoundationModels questions
+            // while the user completes the intro so practice opens without waiting.
             state.prefetchPictureDescription()
         }
     }
@@ -208,7 +219,7 @@ public struct PictureDescriptionIntroView: View {
                 .padding(.horizontal, 28)
                 .padding(.bottom, 14)
 
-            // Picture Demonstration Card
+            // Picture Demonstration Card (supports both asset catalog and bundle PNG fallbacks)
             Group {
                 if let uiImage = UIImage(named: "picturedesintro") ?? UIImage(contentsOfFile: Bundle.main.path(forResource: "picturedesintro", ofType: "png") ?? "") {
                     Image(uiImage: uiImage)
@@ -235,10 +246,12 @@ public struct PictureDescriptionIntroView: View {
 
             Spacer()
 
+            // Mic button toggles between starting hands-free VAD demo and manually finishing early.
             UniversalMicrophoneButton(isListening: isListening, disabled: false) {
                 if isListening {
                     demoListenTask?.cancel()
                     demoListenTask = nil
+                    // Discard demo audio; onboarding does not run stutter scoring.
                     if let url = audioRecorder.stopRecording() {
                         try? FileManager.default.removeItem(at: url)
                     }
@@ -343,7 +356,7 @@ public struct PictureDescriptionIntroView: View {
         }
     }
 
-    // Redirect to Picture Description Practice
+    /// Marks the Picture Description intro as seen, logs an attempt, and opens real practice.
     private func redirectToPractice() {
         state.hasSeenPictureDescriptionIntro = true
         state.attemptPictureDescription()
@@ -495,6 +508,7 @@ public struct PictureDescriptionIntroView: View {
     }
 
     // MARK: - Step Helpers
+    /// Advances to the specified onboarding step and triggers confetti on completion.
     private func goToStep(_ next: PictureDescriptionFlowStep) {
         withAnimation(.spring(response: 0.72, dampingFraction: 0.8)) {
             step = next
@@ -504,6 +518,11 @@ public struct PictureDescriptionIntroView: View {
         }
     }
 
+    /// Starts microphone capture for the demo and auto-advances after trailing silence.
+    ///
+    /// Polls `averagePowerDecibels()` every 100 ms: once speech exceeds -38 dB,
+    /// 9 consecutive silent ticks (~0.9 s) stop recording, delete the temp file,
+    /// and transition to `.wellDone`.
     private func startHandsFreeDemo() {
         guard !isListening, step == .practice else { return }
         demoListenTask?.cancel()
